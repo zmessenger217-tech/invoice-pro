@@ -36,6 +36,7 @@ import {
   AccountItem,
   ClientEntity,
   CompanyProfile,
+  DeletedHistoryItem,
   ExpenseItem,
   GeneratedReceiptItem,
   InvoiceTheme,
@@ -335,6 +336,9 @@ function buildSettingsMap(company: CompanyProfile): Record<string, unknown> {
     qrCodes: sanitizedQrCodes,
     receiptLog: currentMonthReceipts,
     receiptLogMonth: activeMonth,
+    deletedHistory: Array.isArray(company.deletedHistory)
+      ? company.deletedHistory.slice(0, 25).map((item) => stripUndefinedDeep(item))
+      : [],
   });
 }
 
@@ -474,6 +478,9 @@ function parseWorkspaceDocToCompany(
     qrCodes: savedQrCodes,
     receiptLog: filteredReceiptLog,
     receiptLogMonth: activeMonth,
+    deletedHistory: Array.isArray(settings.deletedHistory)
+      ? (settings.deletedHistory as DeletedHistoryItem[])
+      : [],
   };
 }
 
@@ -741,14 +748,27 @@ export function subscribeToWorkspaceRealtime(
           whatsappCharges: Number(data.whatsappCharges) || 0,
           chatbotEnabled: Boolean(data.chatbotEnabled),
           chatbotCharges: Number(data.chatbotCharges) || 0,
-          partnerId: partnerRec?.partnerId,
-          partnerName: partnerRec?.partnerName,
-          partnerPaymentEnabled: partnerRec?.partnerPaymentEnabled,
-          partnerSoftwareCharges: partnerRec?.partnerSoftwareCharges,
-          partnerWhatsappCharges: partnerRec?.partnerWhatsappCharges,
-          partnerChatbotCharges: partnerRec?.partnerChatbotCharges,
-          partnerTotalPayment: partnerRec?.partnerTotalPayment,
-          partnerNote: partnerRec?.partnerNote,
+          partnerId: data.partnerId || partnerRec?.partnerId,
+          partnerName: data.partnerName || partnerRec?.partnerName,
+          partnerPaymentEnabled:
+            data.partnerPaymentEnabled ?? partnerRec?.partnerPaymentEnabled,
+          partnerSoftwareCharges:
+            data.partnerSoftwareCharges !== undefined
+              ? Number(data.partnerSoftwareCharges) || 0
+              : partnerRec?.partnerSoftwareCharges,
+          partnerWhatsappCharges:
+            data.partnerWhatsappCharges !== undefined
+              ? Number(data.partnerWhatsappCharges) || 0
+              : partnerRec?.partnerWhatsappCharges,
+          partnerChatbotCharges:
+            data.partnerChatbotCharges !== undefined
+              ? Number(data.partnerChatbotCharges) || 0
+              : partnerRec?.partnerChatbotCharges,
+          partnerTotalPayment:
+            data.partnerTotalPayment !== undefined
+              ? Number(data.partnerTotalPayment) || 0
+              : partnerRec?.partnerTotalPayment,
+          partnerNote: data.partnerNote ?? partnerRec?.partnerNote,
           monthlyRecords: data.monthlyRecords || {},
         };
       });
@@ -765,29 +785,6 @@ export function subscribeToWorkspaceRealtime(
       where('ownerId', '==', userId)
     ),
     (snap) => {
-      const resetFlagKey = `probill_expenses_reset_zero_v4_${userId}`;
-      let alreadyReset = false;
-      try {
-        alreadyReset = localStorage.getItem(resetFlagKey) === 'true';
-      } catch {
-        alreadyReset = false;
-      }
-
-      if (!alreadyReset) {
-        try {
-          localStorage.setItem(resetFlagKey, 'true');
-        } catch {
-          // ignore
-        }
-        snap.docs.forEach((d) => {
-          deleteDoc(doc(db, 'workspaces', userId, 'expenses', d.id)).catch(
-            () => {}
-          );
-        });
-        callbacks.onExpensesChange([]);
-        return;
-      }
-
       const list: ExpenseItem[] = snap.docs.map((d) => {
         const data = d.data();
         return {
@@ -805,7 +802,11 @@ export function subscribeToWorkspaceRealtime(
           category: data.category,
           date: data.date,
           month: data.month,
+          partnerId: data.partnerId || undefined,
           partnerName: data.partnerName || undefined,
+          paymentMethod: data.paymentMethod || undefined,
+          paymentFromAccountId: data.paymentFromAccountId || undefined,
+          paymentFromAccountName: data.paymentFromAccountName || undefined,
           isMonthlyRecurring: Boolean(data.isMonthlyRecurring),
           recurringGroupId: data.recurringGroupId || undefined,
         };
@@ -1013,14 +1014,27 @@ export async function loadOrBootstrapWorkspace(
         whatsappCharges: Number(data.whatsappCharges) || 0,
         chatbotEnabled: Boolean(data.chatbotEnabled),
         chatbotCharges: Number(data.chatbotCharges) || 0,
-        partnerId: partnerRec?.partnerId,
-        partnerName: partnerRec?.partnerName,
-        partnerPaymentEnabled: partnerRec?.partnerPaymentEnabled,
-        partnerSoftwareCharges: partnerRec?.partnerSoftwareCharges,
-        partnerWhatsappCharges: partnerRec?.partnerWhatsappCharges,
-        partnerChatbotCharges: partnerRec?.partnerChatbotCharges,
-        partnerTotalPayment: partnerRec?.partnerTotalPayment,
-        partnerNote: partnerRec?.partnerNote,
+        partnerId: data.partnerId || partnerRec?.partnerId,
+        partnerName: data.partnerName || partnerRec?.partnerName,
+        partnerPaymentEnabled:
+          data.partnerPaymentEnabled ?? partnerRec?.partnerPaymentEnabled,
+        partnerSoftwareCharges:
+          data.partnerSoftwareCharges !== undefined
+            ? Number(data.partnerSoftwareCharges) || 0
+            : partnerRec?.partnerSoftwareCharges,
+        partnerWhatsappCharges:
+          data.partnerWhatsappCharges !== undefined
+            ? Number(data.partnerWhatsappCharges) || 0
+            : partnerRec?.partnerWhatsappCharges,
+        partnerChatbotCharges:
+          data.partnerChatbotCharges !== undefined
+            ? Number(data.partnerChatbotCharges) || 0
+            : partnerRec?.partnerChatbotCharges,
+        partnerTotalPayment:
+          data.partnerTotalPayment !== undefined
+            ? Number(data.partnerTotalPayment) || 0
+            : partnerRec?.partnerTotalPayment,
+        partnerNote: data.partnerNote ?? partnerRec?.partnerNote,
         monthlyRecords: data.monthlyRecords || {},
       };
     });
@@ -1035,52 +1049,32 @@ export async function loadOrBootstrapWorkspace(
         where('ownerId', '==', userId)
       )
     );
-    const resetFlagKey = `probill_expenses_reset_zero_v4_${userId}`;
-    let alreadyReset = false;
-    try {
-      alreadyReset = localStorage.getItem(resetFlagKey) === 'true';
-    } catch {
-      alreadyReset = false;
-    }
-
-    if (!alreadyReset) {
-      try {
-        localStorage.setItem(resetFlagKey, 'true');
-      } catch {
-        // ignore
-      }
-      await Promise.all(
-        eSnap.docs.map((d) =>
-          deleteDoc(doc(db, 'workspaces', userId, 'expenses', d.id)).catch(
-            () => {}
-          )
-        )
-      );
-      expenses = [];
-    } else {
-      expenses = eSnap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          description: data.description,
-          amount: Number(data.amount) || 0,
-          amountPaid:
-            data.amountPaid !== undefined
-              ? Number(data.amountPaid)
-              : data.isPaid || data.status === 'Paid'
-              ? Number(data.amount) || 0
-              : 0,
-          status: data.status || (data.isPaid ? 'Paid' : 'Unpaid'),
-          isPaid: Boolean(data.isPaid || data.status === 'Paid'),
-          category: data.category,
-          date: data.date,
-          month: data.month,
-          partnerName: data.partnerName || undefined,
-          isMonthlyRecurring: Boolean(data.isMonthlyRecurring),
-          recurringGroupId: data.recurringGroupId || undefined,
-        };
-      });
-    }
+    expenses = eSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        description: data.description,
+        amount: Number(data.amount) || 0,
+        amountPaid:
+          data.amountPaid !== undefined
+            ? Number(data.amountPaid)
+            : data.isPaid || data.status === 'Paid'
+            ? Number(data.amount) || 0
+            : 0,
+        status: data.status || (data.isPaid ? 'Paid' : 'Unpaid'),
+        isPaid: Boolean(data.isPaid || data.status === 'Paid'),
+        category: data.category,
+        date: data.date,
+        month: data.month,
+        partnerId: data.partnerId || undefined,
+        partnerName: data.partnerName || undefined,
+        paymentMethod: data.paymentMethod || undefined,
+        paymentFromAccountId: data.paymentFromAccountId || undefined,
+        paymentFromAccountName: data.paymentFromAccountName || undefined,
+        isMonthlyRecurring: Boolean(data.isMonthlyRecurring),
+        recurringGroupId: data.recurringGroupId || undefined,
+      };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, expensesPath);
   }

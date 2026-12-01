@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Check,
   Clock,
@@ -65,6 +66,9 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
     messageText: string;
   } | null>(null);
   const [copiedText, setCopiedText] = useState(false);
+  const [receiptToDelete, setReceiptToDelete] =
+    useState<GeneratedReceiptItem | null>(null);
+  const [showClearLogModal, setShowClearLogModal] = useState(false);
 
   const monthReceipts = receiptLog
     .filter((r) => r.month === selectedMonth)
@@ -154,7 +158,7 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
           {monthReceipts.length > 0 && (
             <button
               type="button"
-              onClick={() => onClearReceiptLog(selectedMonth)}
+              onClick={() => setShowClearLogModal(true)}
               className="px-3.5 py-2 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -396,7 +400,7 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => onDeleteReceipt(r.id)}
+                          onClick={() => setReceiptToDelete(r)}
                           title="Delete Receipt"
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                         >
@@ -501,6 +505,94 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
                 className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Confirm Delete Receipt Modal */}
+      {receiptToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Confirm Delete Receipt #{receiptToDelete.invoiceNumber}?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Are you sure you want to delete the receipt for{' '}
+                  <strong>{receiptToDelete.clientName}</strong> ({receiptToDelete.month})?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setReceiptToDelete(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteReceipt(receiptToDelete.id);
+                  setToastMessage(
+                    `Deleted receipt #${receiptToDelete.invoiceNumber}.`
+                  );
+                  setReceiptToDelete(null);
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+              >
+                Yes, Delete Receipt
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Clear Month Receipt Log Modal */}
+      {showClearLogModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Confirm Clear {selectedMonth} Receipt Log?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  This will remove all{' '}
+                  <strong>{monthReceipts.length}</strong> saved receipt(s) for{' '}
+                  <strong>{selectedMonth}</strong>.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowClearLogModal(false)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearReceiptLog(selectedMonth);
+                  setShowClearLogModal(false);
+                  setToastMessage(
+                    `Cleared ${selectedMonth} receipt log.`
+                  );
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+              >
+                Yes, Clear Log
               </button>
             </div>
           </div>

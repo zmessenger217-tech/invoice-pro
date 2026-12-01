@@ -17,6 +17,7 @@ import {
   Plus,
   Printer,
   Receipt,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -50,6 +51,10 @@ import {
 } from '../types';
 import { RevenueExpenseChart } from './RevenueExpenseChart';
 import { downloadSchoolReportPdf } from '../utils/schoolReportPdf';
+import {
+  buildEditableInvoiceFromClient,
+  buildWhatsAppInvoiceShareData,
+} from '../utils/invoicePdf';
 
 interface ClientBillingViewsProps {
   activeTab: ActiveNavTab;
@@ -85,6 +90,7 @@ interface ClientBillingViewsProps {
     bankName?: string,
     priorMonthPayments?: { month: string; amount: number }[]
   ) => void;
+  onUndoLastClientPayment?: (clientId: string, month: string) => void;
   onGenerateInvoiceWithCharges: (
     clientId: string,
     month: string,
@@ -128,6 +134,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
   onSaveClient,
   onDeleteClient,
   onRecordPaymentWithCharges,
+  onUndoLastClientPayment,
   onGenerateInvoiceWithCharges,
   onQuickDownloadInvoice,
   onQuickPrintInvoice,
@@ -240,6 +247,12 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
   const [unpaidCopiedClientId, setUnpaidCopiedClientId] = useState<string | null>(null);
   const [unpaidBatchCopied, setUnpaidBatchCopied] = useState(false);
   const [isBatchDownloadingUnpaid, setIsBatchDownloadingUnpaid] = useState(false);
+  const [undoPaymentConfirmTarget, setUndoPaymentConfirmTarget] = useState<{
+    client: ClientEntity;
+    month: string;
+    record: MonthlyLedgerRecord;
+    lastTx?: PaymentTransaction;
+  } | null>(null);
   const [deleteInvoiceTarget, setDeleteInvoiceTarget] = useState<{
     clientId: string;
     clientName: string;
@@ -258,6 +271,10 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
   const [invListFilter, setInvListFilter] = useState<
     'generated' | 'pending' | 'all'
   >('generated');
+  const [selectedInvoiceClientIds, setSelectedInvoiceClientIds] = useState<string[]>([]);
+  const [showBulkWhatsAppModal, setShowBulkWhatsAppModal] = useState(false);
+  const [bulkWhatsAppSentMap, setBulkWhatsAppSentMap] = useState<Record<string, boolean>>({});
+  const [bulkWhatsAppCopiedId, setBulkWhatsAppCopiedId] = useState<string | null>(null);
 
   // Keep Invoice Generator fields synced and pre-filled with the selected school's saved amounts & WhatsApp rate/messages
   useEffect(() => {
@@ -1636,11 +1653,13 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
     const modalGrandTotal =
       modalCurrentMonthTotal + (activeModalRecord?.previousDues || 0);
     const enteredPayNum = Number(paymentInputAmount) || 0;
+    const previewNewTotalPaid = activeModalRecord
+      ? activeModalRecord.amountPaid + enteredPayNum
+      : 0;
     const previewRemainingAfterPay = activeModalRecord
-      ? Math.max(
-          0,
-          modalGrandTotal - (activeModalRecord.amountPaid + enteredPayNum)
-        )
+      ? modalGrandTotal < 0
+        ? modalGrandTotal - previewNewTotalPaid
+        : Math.max(0, modalGrandTotal - previewNewTotalPaid)
       : 0;
 
     const unpaidInstitutesList = ledgerRows.filter(
@@ -2053,17 +2072,36 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={!hasDues}
                           onClick={() => openPaymentModalForClient(client)}
                           className={`flex-1 py-2 px-3 text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap ${
                             !hasDues
-                              ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                              ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
                               : 'bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800'
                           }`}
                         >
                           <CreditCard className="w-3.5 h-3.5" />
-                          <span>Make Payment</span>
+                          <span>{hasDues ? 'Make Payment' : 'Adjust / Pay'}</span>
                         </button>
+                        {onUndoLastClientPayment &&
+                          ((record.payments && record.payments.length > 0) ||
+                            record.amountPaid !== 0) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setUndoPaymentConfirmTarget({
+                                  client,
+                                  month: selectedMonth,
+                                  record,
+                                  lastTx: record.payments?.[0],
+                                })
+                              }
+                              title={`Undo Last Payment for ${client.name}`}
+                              className="py-2 px-2.5 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 active:bg-amber-200 border border-amber-200 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Undo</span>
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() =>
@@ -2270,16 +2308,36 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={record.remainingDues <= 0}
                               onClick={() => openPaymentModalForClient(client)}
                               className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                                 record.remainingDues <= 0
-                                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                  ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
                                   : 'text-blue-600 bg-blue-50 hover:bg-blue-100'
                               }`}
+                              title="Record payment or enter negative value to adjust dues"
                             >
-                              Make Payment
+                              {record.remainingDues <= 0 ? 'Adjust / Pay' : 'Make Payment'}
                             </button>
+                            {onUndoLastClientPayment &&
+                              ((record.payments && record.payments.length > 0) ||
+                                record.amountPaid !== 0) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setUndoPaymentConfirmTarget({
+                                      client,
+                                      month: selectedMonth,
+                                      record,
+                                      lastTx: record.payments?.[0],
+                                    })
+                                  }
+                                  title={`Undo Last Payment for ${client.name}`}
+                                  className="px-2 py-1.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Undo Pay</span>
+                                </button>
+                              )}
                             <button
                               type="button"
                               onClick={() =>
@@ -2419,9 +2477,8 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                     </div>
                     <input
                       type="number"
-                      min={0}
                       value={modalWhatsappMonthlyCharges || ''}
-                      placeholder="Enter WhatsApp.billingMonthly charges (e.g. 5000)"
+                      placeholder="Enter WhatsApp billing monthly charges (e.g. 5000)"
                       onChange={(e) => {
                         const val = Number(e.target.value) || 0;
                         setModalWhatsappMonthlyCharges(val);
@@ -2474,8 +2531,8 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
 
                     <div className="flex items-center justify-between text-[11px] text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg font-mono">
                       <span>
-                        WhatsApp Charges ({modalWhatsappRate} ×{' '}
-                        {modalWhatsappMessages.toLocaleString()})
+                        WhatsApp ({modalWhatsappRate} ×{' '}
+                        {modalWhatsappMessages.toLocaleString()}) · {selectedMonth} only
                       </span>
                       <span className="font-bold">
                         {formatCurrency(modalWhatsappTotal, currency)}
@@ -2491,7 +2548,6 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                     </label>
                     <input
                       type="number"
-                      min={0}
                       value={modalSoftwareCharges}
                       onChange={(e) =>
                         setModalSoftwareCharges(Number(e.target.value) || 0)
@@ -2505,7 +2561,6 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                     </label>
                     <input
                       type="number"
-                      min={0}
                       value={modalChatbotCharges}
                       onChange={(e) =>
                         setModalChatbotCharges(Number(e.target.value) || 0)
@@ -2555,13 +2610,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                     New Total Paid (Already + Now)
                   </span>
                   <span className="font-mono font-bold text-emerald-700 text-sm">
-                    {formatCurrency(
-                      Math.min(
-                        modalGrandTotal,
-                        activeModalRecord.amountPaid + enteredPayNum
-                      ),
-                      currency
-                    )}
+                    {formatCurrency(previewNewTotalPaid, currency)}
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-rose-50 flex items-center justify-between">
@@ -2576,9 +2625,28 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                 {activeModalRecord.payments &&
                   activeModalRecord.payments.length > 0 && (
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 mt-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                        Previous Payments in {selectedMonth} (
-                        {activeModalRecord.payments.length})
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                          Previous Payments in {selectedMonth} (
+                          {activeModalRecord.payments.length})
+                        </div>
+                        {onUndoLastClientPayment && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUndoPaymentConfirmTarget({
+                                client: paymentModalClient,
+                                month: selectedMonth,
+                                record: activeModalRecord,
+                                lastTx: activeModalRecord.payments[0],
+                              })
+                            }
+                            className="px-2 py-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            <span>Undo Last Payment</span>
+                          </button>
+                        )}
                       </div>
                       <div className="max-h-24 overflow-y-auto divide-y divide-slate-200/60">
                         {activeModalRecord.payments.map((tx, idx) => (
@@ -2595,8 +2663,14 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                                 : ''}
                               {tx.method})
                             </span>
-                            <span className="font-mono font-bold text-emerald-700">
-                              +{formatCurrency(tx.amount, currency)}
+                            <span
+                              className={`font-mono font-bold ${
+                                tx.amount < 0 ? 'text-rose-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              {tx.amount < 0
+                                ? `-${formatCurrency(Math.abs(tx.amount), currency)}`
+                                : `+${formatCurrency(tx.amount, currency)}`}
                             </span>
                           </div>
                         ))}
@@ -2655,7 +2729,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                           month: pMonth,
                           amount: Number(pAmtStr) || 0,
                         }))
-                        .filter((p) => p.amount > 0);
+                        .filter((p) => p.amount !== 0);
 
                       onRecordPaymentWithCharges(
                         paymentModalClient.id,
@@ -2680,39 +2754,54 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                   >
                     {/* 1. Current Month Payment Input */}
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <label className="block text-xs font-bold text-slate-800">
-                            Current Month Payment ({selectedMonth})
+                            Current Month Payment / Adjustment ({selectedMonth})
                           </label>
                           <p className="text-[11px] text-slate-500">
-                            Current Month Charges: {formatCurrency(modalCurrentMonthTotal, currency)} · Paid: {formatCurrency(activeModalRecord.amountPaid, currency)} · Current Month Dues: {formatCurrency(Math.max(0, modalCurrentMonthTotal - activeModalRecord.amountPaid), currency)}
+                            Current Charges: {formatCurrency(modalCurrentMonthTotal, currency)} · Paid: {formatCurrency(activeModalRecord.amountPaid, currency)} · You can enter negative values (e.g. -5000) to make dues equal total amount
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPaymentInputAmount(
-                              String(
-                                Math.max(
-                                  0,
-                                  modalCurrentMonthTotal - activeModalRecord.amountPaid
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPaymentInputAmount(
+                                String(
+                                  Math.max(
+                                    0,
+                                    modalCurrentMonthTotal - activeModalRecord.amountPaid
+                                  )
                                 )
                               )
-                            )
-                          }
-                          className="text-[11px] text-blue-600 font-semibold hover:underline"
-                        >
-                          Pay Full Current Month
-                        </button>
+                            }
+                            className="text-[11px] text-blue-600 font-semibold hover:underline"
+                          >
+                            Pay Full Current Month
+                          </button>
+                          {activeModalRecord.amountPaid !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPaymentInputAmount(
+                                  String(-activeModalRecord.amountPaid)
+                                )
+                              }
+                              className="text-[11px] text-rose-600 font-semibold hover:underline"
+                              title="Enter negative value to set Paid to 0 so Remaining Dues equals Total Amount"
+                            >
+                              Make Dues = Total ({activeModalRecord.amountPaid > 0 ? '-' : '+'}{formatCurrency(Math.abs(activeModalRecord.amountPaid), currency)})
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <input
                         type="number"
-                        min={0}
-                        max={modalGrandTotal}
+                        step="any"
                         value={paymentInputAmount}
                         onChange={(e) => setPaymentInputAmount(e.target.value)}
-                        placeholder={`Enter payment for ${selectedMonth}`}
+                        placeholder={`Enter payment or negative value (e.g. -5000) for ${selectedMonth}`}
                         className="w-full px-3.5 py-2 text-sm font-mono font-bold rounded-xl border border-slate-200 bg-white focus:border-blue-600 focus:outline-none"
                       />
                     </div>
@@ -2779,8 +2868,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                                 </div>
                                 <input
                                   type="number"
-                                  min={0}
-                                  max={m.rec.remainingDues}
+                                  step="any"
                                   value={enteredVal}
                                   onChange={(e) => {
                                     const val = e.target.value;
@@ -2789,7 +2877,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                                       [m.month]: val,
                                     }));
                                   }}
-                                  placeholder={`Enter amount to pay towards ${m.month} dues`}
+                                  placeholder={`Enter amount to pay or adjust towards ${m.month} dues`}
                                   className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-200 focus:border-rose-500 focus:outline-none"
                                 />
                               </div>
@@ -2981,8 +3069,14 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                                 {p.method}
                                 {p.note ? ` · ${p.note}` : ''}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-600">
-                                +{formatCurrency(p.amount, currency)}
+                              <td
+                                className={`py-2.5 px-3 text-right font-mono font-bold ${
+                                  p.amount < 0 ? 'text-rose-600' : 'text-emerald-600'
+                                }`}
+                              >
+                                {p.amount < 0
+                                  ? `-${formatCurrency(Math.abs(p.amount), currency)}`
+                                  : `+${formatCurrency(p.amount, currency)}`}
                               </td>
                             </tr>
                           ))}
@@ -2992,7 +3086,38 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                 )}
               </div>
 
-              <div className="flex justify-end pt-2">
+              <div className="flex items-center justify-between pt-2">
+                <div>
+                  {onUndoLastClientPayment && (() => {
+                    const currentMonthRec = getOrComputeMonthlyRecord(
+                      historyModalClient,
+                      selectedMonth
+                    );
+                    if (
+                      (currentMonthRec.payments && currentMonthRec.payments.length > 0) ||
+                      currentMonthRec.amountPaid !== 0
+                    ) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUndoPaymentConfirmTarget({
+                              client: historyModalClient,
+                              month: selectedMonth,
+                              record: currentMonthRec,
+                              lastTx: currentMonthRec.payments?.[0],
+                            })
+                          }
+                          className="px-3.5 py-2 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg inline-flex items-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Undo Last Payment ({selectedMonth})</span>
+                        </button>
+                      );
+                    }
+                    return null;
+                  })()}
+                </div>
                 <button
                   type="button"
                   onClick={() => setHistoryModalClient(null)}
@@ -3161,8 +3286,10 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                                           <span className="text-slate-600">{tx.paymentFromAccountName || tx.bankName || tx.method}</span>
                                           {tx.note && <span className="text-slate-500 italic">({tx.note})</span>}
                                         </div>
-                                        <div className={`font-mono font-bold ${isLate ? 'text-rose-700' : 'text-emerald-700'}`}>
-                                          +{formatCurrency(tx.amount, currency)}
+                                        <div className={`font-mono font-bold ${isLate || tx.amount < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                          {tx.amount < 0
+                                            ? `-${formatCurrency(Math.abs(tx.amount), currency)}`
+                                            : `+${formatCurrency(tx.amount, currency)}`}
                                         </div>
                                       </div>
                                     );
@@ -3225,6 +3352,94 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                   className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
                 >
                   Delete {term.singular}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Undo Last Payment Confirmation Modal */}
+        {undoPaymentConfirmTarget && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                  <RotateCcw className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Undo Last Payment for {undoPaymentConfirmTarget.client.name}?
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Billing Month: <strong>{undoPaymentConfirmTarget.month}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                {undoPaymentConfirmTarget.lastTx ? (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Last Payment Amount:</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {undoPaymentConfirmTarget.lastTx.amount < 0
+                          ? `-${formatCurrency(Math.abs(undoPaymentConfirmTarget.lastTx.amount), currency)}`
+                          : formatCurrency(undoPaymentConfirmTarget.lastTx.amount, currency)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Date &amp; Time:</span>
+                      <span className="font-mono text-slate-700">
+                        {undoPaymentConfirmTarget.lastTx.date}
+                        {undoPaymentConfirmTarget.lastTx.time
+                          ? ` · ${undoPaymentConfirmTarget.lastTx.time}`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Method / Account:</span>
+                      <span className="text-slate-700 font-medium">
+                        {undoPaymentConfirmTarget.lastTx.paymentFromAccountName ||
+                          undoPaymentConfirmTarget.lastTx.bankName ||
+                          undoPaymentConfirmTarget.lastTx.method}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Paid Amount to Revert:</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatCurrency(undoPaymentConfirmTarget.record.amountPaid, currency)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setUndoPaymentConfirmTarget(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onUndoLastClientPayment && undoPaymentConfirmTarget) {
+                      onUndoLastClientPayment(
+                        undoPaymentConfirmTarget.client.id,
+                        undoPaymentConfirmTarget.month
+                      );
+                    }
+                    setUndoPaymentConfirmTarget(null);
+                    setPaymentModalClient(null);
+                    setHistoryModalClient(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Yes, Undo Last Payment</span>
                 </button>
               </div>
             </div>
@@ -3871,6 +4086,41 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
           </div>
         </div>
 
+        {/* Selected Invoices Bulk WhatsApp Toolbar */}
+        {(() => {
+          const validSelectedClients = displayedClients.filter((c) =>
+            selectedInvoiceClientIds.includes(c.id)
+          );
+          if (validSelectedClients.length === 0) return null;
+          return (
+            <div className="p-3.5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-600 text-white font-bold">
+                  {validSelectedClients.length}
+                </span>
+                <span className="font-bold text-emerald-950">
+                  {validSelectedClients.length} invoice{validSelectedClients.length === 1 ? '' : 's'} selected for {selectedMonth}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedInvoiceClientIds([])}
+                  className="text-emerald-700 hover:underline font-medium ml-1"
+                >
+                  Clear selection
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkWhatsAppModal(true)}
+                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 rounded-lg shadow-xs inline-flex items-center gap-1.5 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Send Selected via WhatsApp ({validSelectedClients.length})</span>
+              </button>
+            </div>
+          );
+        })()}
+
         {invListFilter === 'pending' && pendingClients.length > 0 && (
           <div className="p-3.5 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
             <span className="font-medium text-amber-900">
@@ -3954,7 +4204,42 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
         ) : (
           <>
             {/* Mobile Card View (Easy on Phones & All Touch Devices) */}
-            <div className="block md:hidden space-y-3.5">
+            <div className="block md:hidden space-y-3.5 p-3">
+              {displayedClients.length > 0 && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      displayedClients.length > 0 &&
+                      displayedClients.every((c) =>
+                        selectedInvoiceClientIds.includes(c.id)
+                      )
+                    }
+                    onChange={() => {
+                      const allChecked = displayedClients.every((c) =>
+                        selectedInvoiceClientIds.includes(c.id)
+                      );
+                      if (allChecked) {
+                        const visibleSet = new Set(displayedClients.map((c) => c.id));
+                        setSelectedInvoiceClientIds((prev) =>
+                          prev.filter((id) => !visibleSet.has(id))
+                        );
+                      } else {
+                        setSelectedInvoiceClientIds(
+                          Array.from(
+                            new Set([
+                              ...selectedInvoiceClientIds,
+                              ...displayedClients.map((c) => c.id),
+                            ])
+                          )
+                        );
+                      }
+                    }}
+                    className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4"
+                  />
+                  <span>Select All ({displayedClients.length})</span>
+                </label>
+              )}
               {displayedClients.map((client, idx) => {
                 const isGen = isClientInvoiceGenerated(
                   client,
@@ -3970,29 +4255,49 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                     rec.invoiceNumber ||
                     `INV-${String(idx + 1).padStart(3, '0')}`
                   : null;
+                const isChecked = selectedInvoiceClientIds.includes(client.id);
 
                 return (
                   <div
                     key={client.id}
-                    className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3"
+                    className={`rounded-xl border p-4 shadow-xs space-y-3 transition-colors ${
+                      isChecked
+                        ? 'bg-emerald-50/50 border-emerald-300'
+                        : 'bg-white border-slate-200'
+                    }`}
                   >
-                    {/* Header: School Name, Invoice No & Status */}
+                    {/* Header: Left Checkbox, School Name, Invoice No & Status */}
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-bold text-sm text-slate-900 truncate">
-                          {client.name}
-                        </div>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {isGen ? (
-                            <span className="font-mono text-xs font-bold text-blue-700">
-                              {invNo}
-                            </span>
-                          ) : (
-                            <span className="text-[10.5px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
-                              Not Generated
-                            </span>
-                          )}
-                          <span className="text-xs text-slate-400">· {selectedMonth}</span>
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() =>
+                            setSelectedInvoiceClientIds((prev) =>
+                              prev.includes(client.id)
+                                ? prev.filter((id) => id !== client.id)
+                                : [...prev, client.id]
+                            )
+                          }
+                          aria-label={`Select invoice for ${client.name}`}
+                          className="mt-1 rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 shrink-0 cursor-pointer"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-sm text-slate-900 truncate">
+                            {client.name}
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            {isGen ? (
+                              <span className="font-mono text-xs font-bold text-blue-700">
+                                {invNo}
+                              </span>
+                            ) : (
+                              <span className="text-[10.5px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
+                                Not Generated
+                              </span>
+                            )}
+                            <span className="text-xs text-slate-400">· {selectedMonth}</span>
+                          </div>
                         </div>
                       </div>
 
@@ -4151,6 +4456,39 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
               <table className="w-full text-left border-collapse border border-slate-200">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-600">
+                    <th className="py-3.5 px-3 border border-slate-200 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={
+                          displayedClients.length > 0 &&
+                          displayedClients.every((c) =>
+                            selectedInvoiceClientIds.includes(c.id)
+                          )
+                        }
+                        onChange={() => {
+                          const allChecked = displayedClients.every((c) =>
+                            selectedInvoiceClientIds.includes(c.id)
+                          );
+                          if (allChecked) {
+                            const visibleSet = new Set(displayedClients.map((c) => c.id));
+                            setSelectedInvoiceClientIds((prev) =>
+                              prev.filter((id) => !visibleSet.has(id))
+                            );
+                          } else {
+                            setSelectedInvoiceClientIds(
+                              Array.from(
+                                new Set([
+                                  ...selectedInvoiceClientIds,
+                                  ...displayedClients.map((c) => c.id),
+                                ])
+                              )
+                            );
+                          }
+                        }}
+                        aria-label="Select all invoices"
+                        className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4"
+                      />
+                    </th>
                     <th className="py-3.5 px-4 border border-slate-200">
                       Invoice No.
                     </th>
@@ -4192,11 +4530,31 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                         rec.invoiceNumber ||
                         `INV-${String(idx + 1).padStart(3, '0')}`
                       : null;
+                    const isChecked = selectedInvoiceClientIds.includes(client.id);
                     return (
                       <tr
                         key={client.id}
-                        className="hover:bg-slate-50/80 transition-colors"
+                        className={`transition-colors ${
+                          isChecked
+                            ? 'bg-emerald-50/60 hover:bg-emerald-50'
+                            : 'hover:bg-slate-50/80'
+                        }`}
                       >
+                        <td className="py-3.5 px-3 border border-slate-200 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() =>
+                              setSelectedInvoiceClientIds((prev) =>
+                                prev.includes(client.id)
+                                  ? prev.filter((id) => id !== client.id)
+                                  : [...prev, client.id]
+                              )
+                            }
+                            aria-label={`Select invoice for ${client.name}`}
+                            className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer w-4 h-4"
+                          />
+                        </td>
                         <td className="py-3.5 px-4 font-mono font-semibold text-slate-700 border border-slate-200">
                           {isGen ? (
                             <span className="text-blue-700 font-bold">
@@ -4547,6 +4905,190 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
           </div>
         </div>
       )}
+
+      {/* Bulk WhatsApp Send Selected Invoices Modal */}
+      {showBulkWhatsAppModal && (() => {
+        const selectedClientsList = displayedClients.filter((c) =>
+          selectedInvoiceClientIds.includes(c.id)
+        );
+        const handleSendAllCheckedAtOnce = () => {
+          const nextSent: Record<string, boolean> = { ...bulkWhatsAppSentMap };
+          selectedClientsList.forEach((client) => {
+            const docData = buildEditableInvoiceFromClient(
+              company,
+              client,
+              selectedMonth
+            );
+            const { whatsappUrl } = buildWhatsAppInvoiceShareData(
+              docData,
+              currency
+            );
+            window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+            nextSent[client.id] = true;
+          });
+          setBulkWhatsAppSentMap(nextSent);
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+              <div className="flex items-start justify-between pb-3 border-b border-slate-200 shrink-0">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Send Selected Invoices via WhatsApp ({selectedClientsList.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Billing Month: <strong>{selectedMonth}</strong> · Send all selected {term.plural.toLowerCase()} at once or individually.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkWhatsAppModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="text-xs text-emerald-900">
+                  Sent: <strong>{selectedClientsList.filter((c) => bulkWhatsAppSentMap[c.id]).length}</strong> / {selectedClientsList.length}
+                </div>
+                <button
+                  type="button"
+                  disabled={selectedClientsList.length === 0}
+                  onClick={handleSendAllCheckedAtOnce}
+                  className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg shadow-xs inline-flex items-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Send All ({selectedClientsList.length}) via WhatsApp</span>
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-[180px]">
+                {selectedClientsList.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    No invoices selected.
+                  </div>
+                ) : (
+                  selectedClientsList.map((client) => {
+                    const rec = getOrComputeMonthlyRecord(client, selectedMonth);
+                    const docData = buildEditableInvoiceFromClient(
+                      company,
+                      client,
+                      selectedMonth
+                    );
+                    const { messageText } = buildWhatsAppInvoiceShareData(
+                      docData,
+                      currency
+                    );
+                    const isSent = Boolean(bulkWhatsAppSentMap[client.id]);
+                    return (
+                      <div
+                        key={client.id}
+                        className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isSent
+                            ? 'bg-emerald-50/40 border-emerald-200'
+                            : 'bg-white border-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-slate-900 truncate">
+                              {client.name}
+                            </span>
+                            <span className="font-mono text-xs text-blue-700 font-semibold">
+                              #{rec.invoiceNumber}
+                            </span>
+                            {isSent && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <Check className="w-2.5 h-2.5" />
+                                Sent
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-1 flex items-center gap-3 flex-wrap">
+                            <span>{client.phone || 'No Phone'}</span>
+                            <span>
+                              Total:{' '}
+                              <strong className="text-slate-900 font-mono">
+                                {formatCurrency(rec.totalAmount, currency)}
+                              </strong>
+                            </span>
+                            <span>
+                              Due:{' '}
+                              <strong className="text-rose-600 font-mono">
+                                {formatCurrency(rec.remainingDues, currency)}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onQuickWhatsAppInvoice(client.id, selectedMonth);
+                              setBulkWhatsAppSentMap((prev) => ({
+                                ...prev,
+                                [client.id]: true,
+                              }));
+                            }}
+                            className={`px-3 py-2 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 ${
+                              isSent
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            }`}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>{isSent ? 'Resend' : 'Send WhatsApp'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onQuickDownloadInvoice(client.id, selectedMonth)
+                            }
+                            title="Download PDF"
+                            className="p-2 text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg border border-blue-200"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(messageText);
+                              setBulkWhatsAppCopiedId(client.id);
+                              setTimeout(() => setBulkWhatsAppCopiedId(null), 2000);
+                            }}
+                            title="Copy WhatsApp message"
+                            className="p-2 text-slate-600 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-200"
+                          >
+                            {bulkWhatsAppCopiedId === client.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-end shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkWhatsAppModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

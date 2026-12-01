@@ -54,6 +54,34 @@ export interface CategoryTerminology {
   tagline: string;
 }
 
+export interface DeletedHistoryItem {
+  id: string;
+  type:
+    | 'partner'
+    | 'partner_payment'
+    | 'expense'
+    | 'client'
+    | 'client_payment'
+    | 'monthly_reset';
+  title: string;
+  subtitle: string;
+  deletedAt: string;
+  payload: {
+    partner?: PartnerItem;
+    partnerId?: string;
+    partnerName?: string;
+    month?: string;
+    previousPaidMonthRecord?: PartnerItem['paidMonths'][string];
+    expenses?: ExpenseItem[];
+    expense?: ExpenseItem;
+    client?: ClientEntity;
+    clientId?: string;
+    clientName?: string;
+    previousClientMonthlyRecord?: MonthlyLedgerRecord;
+    partnersSnapshot?: PartnerItem[];
+  };
+}
+
 export interface CompanyProfile {
   name: string;
   tagline: string;
@@ -82,6 +110,7 @@ export interface CompanyProfile {
   currency: string;
   receiptLog?: GeneratedReceiptItem[];
   receiptLogMonth?: string;
+  deletedHistory?: DeletedHistoryItem[];
   accountCreatedAt?: string;
   startMonth?: string;
 }

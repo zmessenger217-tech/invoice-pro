@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Receipt,
+  RotateCcw,
   ScrollText,
   Settings,
   ToggleLeft,
@@ -71,6 +72,7 @@ import {
   AuthScreenMode,
   ClientEntity,
   CompanyProfile,
+  DeletedHistoryItem,
   ExpenseItem,
   GeneratedReceiptItem,
   InvoiceEditableDocument,
@@ -80,6 +82,7 @@ import {
   SoftwareCategory,
 } from './types';
 import {
+  buildEditableInvoiceFromClient,
   downloadInvoicePdfWithClientName,
   prepareWhatsAppPdfShare,
   printInvoiceDocument,
@@ -93,144 +96,6 @@ import {
 const SESSION_UID_KEY = 'invoicepro_active_session_uid';
 function getAccountStorageKey(uid: string): string {
   return `invoicepro_workspace_uid_${uid}`;
-}
-
-function buildEditableInvoiceFromClient(
-  company: CompanyProfile,
-  client: ClientEntity | undefined,
-  month: string
-): InvoiceEditableDocument {
-  const defaultIssueDate = getIssueDateForMonth(
-    month,
-    company.defaultIssueDate
-  );
-  const defaultDueDate = getDueDateForMonth(month, company.defaultDueDate);
-  const headerTitle = company.invoiceHeaderTitle || 'INVOICE';
-  const headerNote =
-    company.invoiceHeaderNote ??
-    'Official Monthly Software & Communication Billing Statement';
-  const footerThankYou =
-    company.invoiceFooterThankYou || 'Thank you for your business & trust!';
-  const footerTerms =
-    company.invoiceFooterTerms ??
-    'Please remit payment by the due date via Bank Transfer or scan the QR code to pay online.';
-  const qrLabel = company.qrLabel || 'Scan to Pay';
-  const showQrCode = company.showQrCode !== false;
-  const theme = company.invoiceTheme || 'royal-blue';
-  const softwareLabel = company.defaultSoftwareLabel || 'Software Charges';
-  const chatbotLabel = company.defaultChatbotLabel || 'Chatbot Charges';
-
-  if (!client) {
-    return {
-      id: `draft-${month}`,
-      clientId: '',
-      headerTitle,
-      headerNote,
-      invoiceNumber: 'INV-001',
-      invoiceDate: defaultIssueDate,
-      dueDate: defaultDueDate,
-      billingMonth: month,
-      companyName: company.name || 'Your Company Name',
-      companyTagline:
-        company.tagline || 'Smart Solutions for Better Education',
-      companyPhone: company.phone || '',
-      companyEmail: company.email || '',
-      companyWebsite: company.website || '',
-      companyOwnerName: company.ownerName,
-      clientName: '',
-      clientAddress: '',
-      clientPhone: '',
-      clientOwnerName: '',
-      softwareLabel,
-      softwareCharges: 0,
-      whatsappLabel: 'WhatsApp Charges (0 × 0)',
-      whatsappRate: 0,
-      whatsappMessages: 0,
-      whatsappCharges: 0,
-      chatbotLabel,
-      chatbotCharges: 0,
-      previousDuesLabel: 'Previous Dues',
-      previousDues: 0,
-      amountPaid: 0,
-      invoiceNote: company.defaultInvoiceNote || '',
-      footerThankYou,
-      footerTerms,
-      qrLabel,
-      showQrCode,
-      logoDataUrl: resolveActiveLogoUrl(company.logoDataUrl),
-      qrCodeDataUrl: company.qrCodeDataUrl,
-      qrCodes: company.qrCodes,
-      theme,
-      status: 'Unpaid',
-    };
-  }
-
-  const rec = getOrComputeMonthlyRecord(client, month);
-  const isPerMonthWhatsapp =
-    rec.whatsappBillingType === 'per_month' ||
-    (rec.whatsappCharges > 0 &&
-      (rec.whatsappRate === 0 || rec.whatsappMessages === 0));
-  const whatsappLabel = isPerMonthWhatsapp
-    ? 'WhatsApp Charges'
-    : `WhatsApp Charges (${rec.whatsappRate} × ${rec.whatsappMessages.toLocaleString()})`;
-
-  const savedReceiptForMonth = (company.receiptLog || []).find(
-    (r) => r.clientId === client.id && r.month === month
-  );
-  const resolvedInvoiceNote =
-    rec.invoiceNote !== undefined
-      ? rec.invoiceNote
-      : savedReceiptForMonth?.invoiceNote ||
-        savedReceiptForMonth?.doc?.invoiceNote ||
-        company.defaultInvoiceNote ||
-        '';
-
-  return {
-    id: `${client.id}-${month}`,
-    clientId: client.id,
-    headerTitle,
-    headerNote,
-    invoiceNumber: rec.invoiceNumber || 'INV-001',
-    invoiceDate: getIssueDateForMonth(
-      month,
-      company.defaultIssueDate || rec.invoiceDate
-    ),
-    dueDate: getDueDateForMonth(month, company.defaultDueDate || rec.dueDate),
-    billingMonth: month,
-    companyName: company.name || 'Your Company Name',
-    companyTagline: company.tagline,
-    companyPhone: company.phone,
-    companyEmail: company.email,
-    companyWebsite: company.website,
-    companyOwnerName: company.ownerName,
-    clientName: client.name,
-    clientAddress: client.address,
-    clientPhone: client.phone,
-    clientOwnerName: client.ownerName,
-    softwareLabel,
-    softwareCharges: rec.softwareCharges,
-    whatsappLabel,
-    whatsappBillingType: isPerMonthWhatsapp ? 'per_month' : 'per_message',
-    whatsappRate: rec.whatsappRate,
-    whatsappMessages: rec.whatsappMessages,
-    whatsappCharges: rec.whatsappCharges,
-    chatbotLabel,
-    chatbotCharges: rec.chatbotCharges,
-    previousDuesLabel: rec.previousDuesLabel || 'Previous Dues',
-    previousDues: rec.previousDues,
-    amountPaid: rec.amountPaid,
-    invoiceNote: resolvedInvoiceNote,
-    footerThankYou,
-    footerTerms,
-    qrLabel,
-    showQrCode,
-    logoDataUrl: resolveActiveLogoUrl(company.logoDataUrl),
-    qrCodeDataUrl: company.qrCodeDataUrl,
-    qrCodes: company.qrCodes,
-    theme,
-    status: rec.status,
-    payments: rec.payments || [],
-  };
 }
 
 export default function App() {
@@ -303,21 +168,396 @@ export default function App() {
     title: string;
     message: string;
     type: 'success' | 'delete' | 'info';
+    undoAction?: () => void;
+    undoLabel?: string;
   } | null>(null);
   const popupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showCenterPopup = (
     title: string,
     message: string,
-    type: 'success' | 'delete' | 'info' = 'success'
+    type: 'success' | 'delete' | 'info' = 'success',
+    undoAction?: () => void,
+    undoLabel = 'Undo'
   ) => {
     if (popupTimerRef.current) {
       clearTimeout(popupTimerRef.current);
     }
-    setCenterPopup({ title, message, type });
-    popupTimerRef.current = setTimeout(() => {
-      setCenterPopup(null);
-    }, 2200);
+    setCenterPopup({ title, message, type, undoAction, undoLabel });
+    popupTimerRef.current = setTimeout(
+      () => {
+        setCenterPopup(null);
+      },
+      undoAction ? 6500 : 2200
+    );
+  };
+
+  const companyRef = useRef<CompanyProfile>(company);
+  companyRef.current = company;
+
+  const partnersRef = useRef<PartnerItem[]>(partners);
+  partnersRef.current = partners;
+
+  const pushDeletedHistory = async (entry: DeletedHistoryItem) => {
+    const baseCompany = companyRef.current;
+    const nextHistory = [
+      entry,
+      ...(baseCompany.deletedHistory || []).filter((h) => h.id !== entry.id),
+    ].slice(0, 25);
+    const nextCompanySnapshot: CompanyProfile = {
+      ...baseCompany,
+      deletedHistory: nextHistory,
+    };
+    companyRef.current = nextCompanySnapshot;
+    setCompany(nextCompanySnapshot);
+    const activeUser = firebaseUser || auth.currentUser;
+    if (activeUser) {
+      try {
+        await syncWorkspaceProfileToFirestore(activeUser.uid, nextCompanySnapshot);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const removeDeletedHistoryEntry = async (historyId: string) => {
+    const baseCompany = companyRef.current;
+    const nextHistory = (baseCompany.deletedHistory || []).filter(
+      (h) => h.id !== historyId
+    );
+    const nextCompanySnapshot: CompanyProfile = {
+      ...baseCompany,
+      deletedHistory: nextHistory,
+    };
+    companyRef.current = nextCompanySnapshot;
+    setCompany(nextCompanySnapshot);
+    const activeUser = firebaseUser || auth.currentUser;
+    if (activeUser) {
+      try {
+        await syncWorkspaceProfileToFirestore(activeUser.uid, nextCompanySnapshot);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const handleRestoreDeletedItem = async (
+    historyId: string,
+    directEntry?: DeletedHistoryItem
+  ) => {
+    const item =
+      directEntry ||
+      (companyRef.current.deletedHistory || []).find((h) => h.id === historyId);
+    if (!item) return;
+
+    const activeUser = firebaseUser || auth.currentUser;
+
+    if (item.type === 'partner' && item.payload.partner) {
+      const partnerToRestore = item.payload.partner;
+      const expensesToRestore = item.payload.expenses || [];
+      setPartners((prev) => {
+        const exists = prev.some((p) => p.id === partnerToRestore.id);
+        return exists
+          ? prev.map((p) => (p.id === partnerToRestore.id ? partnerToRestore : p))
+          : [...prev, partnerToRestore];
+      });
+      if (expensesToRestore.length > 0) {
+        setExpenses((prev) => {
+          const restoredIds = new Set(expensesToRestore.map((e) => e.id));
+          return [...expensesToRestore, ...prev.filter((e) => !restoredIds.has(e.id))];
+        });
+      }
+      await removeDeletedHistoryEntry(historyId);
+      showCenterPopup(
+        'Partner Restored',
+        `${partnerToRestore.name} and their payment history have been restored.`,
+        'success'
+      );
+      if (activeUser) {
+        try {
+          await syncPartnerToFirestore(activeUser.uid, partnerToRestore, true);
+          for (const exp of expensesToRestore) {
+            await createExpenseInFirestore(activeUser.uid, exp);
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      return;
+    }
+
+    if (
+      item.type === 'partner_payment' &&
+      item.payload.partnerId &&
+      item.payload.month &&
+      item.payload.previousPaidMonthRecord
+    ) {
+      const { partnerId, partnerName, month, previousPaidMonthRecord } =
+        item.payload;
+      const expensesToRestore = item.payload.expenses || [];
+      const existingPartner = partnersRef.current.find((p) => p.id === partnerId);
+      const restoredPartnerObj: PartnerItem | null = existingPartner
+        ? {
+            ...existingPartner,
+            paidMonths: {
+              ...existingPartner.paidMonths,
+              [month]: previousPaidMonthRecord,
+            },
+          }
+        : null;
+      if (restoredPartnerObj) {
+        setPartners((prev) =>
+          prev.map((p) => (p.id === partnerId ? restoredPartnerObj : p))
+        );
+      }
+      if (expensesToRestore.length > 0) {
+        setExpenses((prev) => {
+          const restoredIds = new Set(expensesToRestore.map((e) => e.id));
+          return [...expensesToRestore, ...prev.filter((e) => !restoredIds.has(e.id))];
+        });
+      }
+      await removeDeletedHistoryEntry(historyId);
+      showCenterPopup(
+        'Partner Payment Restored',
+        `Restored ${partnerName || 'partner'}'s payment details for ${month}.`,
+        'success'
+      );
+      if (activeUser && restoredPartnerObj) {
+        try {
+          await syncPartnerToFirestore(activeUser.uid, restoredPartnerObj, false);
+          for (const exp of expensesToRestore) {
+            await createExpenseInFirestore(activeUser.uid, exp);
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      return;
+    }
+
+    if (item.type === 'expense' && item.payload.expense) {
+      const expToRestore = item.payload.expense;
+      setExpenses((prev) => {
+        const exists = prev.some((e) => e.id === expToRestore.id);
+        return exists
+          ? prev.map((e) => (e.id === expToRestore.id ? expToRestore : e))
+          : [expToRestore, ...prev];
+      });
+      await removeDeletedHistoryEntry(historyId);
+      showCenterPopup(
+        'Expense Restored',
+        `${expToRestore.description} has been restored.`,
+        'success'
+      );
+      if (activeUser) {
+        try {
+          await createExpenseInFirestore(activeUser.uid, expToRestore);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      return;
+    }
+
+    if (item.type === 'client' && item.payload.client) {
+      const clientToRestore = item.payload.client;
+      setClients((prev) => {
+        const exists = prev.some((c) => c.id === clientToRestore.id);
+        return exists
+          ? prev.map((c) => (c.id === clientToRestore.id ? clientToRestore : c))
+          : [...prev, clientToRestore];
+      });
+      await removeDeletedHistoryEntry(historyId);
+      showCenterPopup(
+        `${term.singular} Restored`,
+        `${clientToRestore.name} has been restored.`,
+        'success'
+      );
+      if (activeUser) {
+        try {
+          await syncClientToFirestore(activeUser.uid, clientToRestore, true);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      return;
+    }
+
+    if (
+      item.type === 'client_payment' &&
+      item.payload.clientId &&
+      item.payload.month &&
+      item.payload.previousClientMonthlyRecord
+    ) {
+      const { clientId, month, previousClientMonthlyRecord } = item.payload;
+      const targetClient = clients.find((c) => c.id === clientId);
+      if (targetClient) {
+        const updatedRecords = {
+          ...(targetClient.monthlyRecords || {}),
+          [month]: previousClientMonthlyRecord,
+        };
+        const affectedMonths = new Set<string>([month]);
+        const startIdx = AVAILABLE_MONTHS.indexOf(month);
+        if (startIdx !== -1) {
+          let carryDues = previousClientMonthlyRecord.remainingDues;
+          for (let i = startIdx + 1; i < AVAILABLE_MONTHS.length; i++) {
+            const nextM = AVAILABLE_MONTHS[i];
+            if (updatedRecords[nextM]) {
+              const nextRec = updatedRecords[nextM];
+              const nextTotal = nextRec.currentMonthTotal + carryDues;
+              const nextRemaining =
+                nextTotal < 0
+                  ? nextTotal - nextRec.amountPaid
+                  : Math.max(0, nextTotal - nextRec.amountPaid);
+              const nextStatus: PaymentStatus =
+                nextRemaining <= 0
+                  ? 'Paid'
+                  : nextRec.amountPaid > 0
+                  ? 'Partially Paid'
+                  : 'Unpaid';
+              updatedRecords[nextM] = {
+                ...nextRec,
+                previousDues: carryDues,
+                totalAmount: nextTotal,
+                remainingDues: nextRemaining,
+                status: nextStatus,
+              };
+              affectedMonths.add(nextM);
+              carryDues = nextRemaining;
+            }
+          }
+        }
+        const restoredClient: ClientEntity = {
+          ...targetClient,
+          monthlyRecords: updatedRecords,
+        };
+        setClients((prev) =>
+          prev.map((c) => (c.id === clientId ? restoredClient : c))
+        );
+        let updatedCompany = companyRef.current;
+        if (
+          updatedCompany.receiptLog?.some(
+            (r) => r.clientId === clientId && affectedMonths.has(r.month)
+          )
+        ) {
+          const updatedLog = updatedCompany.receiptLog.map((r) => {
+            if (r.clientId === clientId && affectedMonths.has(r.month)) {
+              const recForMonth = updatedRecords[r.month];
+              if (!recForMonth) return r;
+              const docData = buildEditableInvoiceFromClient(
+                updatedCompany,
+                restoredClient,
+                r.month
+              );
+              return {
+                ...r,
+                previousDues: recForMonth.previousDues,
+                totalAmount: recForMonth.totalAmount,
+                amountPaid: recForMonth.amountPaid,
+                remainingDues: recForMonth.remainingDues,
+                status: recForMonth.status,
+                doc: docData,
+              };
+            }
+            return r;
+          });
+          updatedCompany = { ...updatedCompany, receiptLog: updatedLog };
+          setCompany(updatedCompany);
+        }
+        if (editorClientId === clientId) {
+          setInvoiceDoc(
+            buildEditableInvoiceFromClient(updatedCompany, restoredClient, month)
+          );
+        }
+        await removeDeletedHistoryEntry(historyId);
+        showCenterPopup(
+          'Payment Restored',
+          `Restored payment record for ${targetClient.name} (${month}).`,
+          'success'
+        );
+        if (activeUser) {
+          try {
+            await Promise.all([
+              syncClientToFirestore(activeUser.uid, restoredClient, false),
+              syncWorkspaceProfileToFirestore(activeUser.uid, updatedCompany),
+            ]);
+          } catch (err) {
+            console.error(err);
+          }
+        }
+      }
+      return;
+    }
+
+    if (item.type === 'monthly_reset') {
+      const expensesToRestore = item.payload.expenses || [];
+      const partnersToRestore = item.payload.partnersSnapshot || [];
+      if (expensesToRestore.length > 0) {
+        setExpenses(expensesToRestore);
+      }
+      if (partnersToRestore.length > 0) {
+        setPartners(partnersToRestore);
+      }
+      await removeDeletedHistoryEntry(historyId);
+      showCenterPopup(
+        'Expenses & Partner Payouts Restored',
+        `Restored reset data for ${item.payload.month || selectedMonth}.`,
+        'success'
+      );
+      if (activeUser) {
+        try {
+          for (const exp of expensesToRestore) {
+            await createExpenseInFirestore(activeUser.uid, exp);
+          }
+          for (const p of partnersToRestore) {
+            await syncPartnerToFirestore(activeUser.uid, p, false);
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    }
+  };
+
+  const handleClearDeletedItem = async (historyId: string) => {
+    await removeDeletedHistoryEntry(historyId);
+  };
+
+  const handleRestoreOrphanPartner = async (recoveredPartner: PartnerItem) => {
+    const existing = partnersRef.current.find(
+      (p) =>
+        p.id === recoveredPartner.id ||
+        p.name.trim().toLowerCase() === recoveredPartner.name.trim().toLowerCase()
+    );
+    const partnerToSync: PartnerItem = existing
+      ? {
+          ...existing,
+          paidMonths: {
+            ...recoveredPartner.paidMonths,
+            ...existing.paidMonths,
+          },
+        }
+      : recoveredPartner;
+
+    setPartners((prev) => {
+      const alreadyExists = prev.some((p) => p.id === partnerToSync.id);
+      return alreadyExists
+        ? prev.map((p) => (p.id === partnerToSync.id ? partnerToSync : p))
+        : [...prev, partnerToSync];
+    });
+    showCenterPopup(
+      'Partner Details Recovered',
+      `${partnerToSync.name} has been restored from your existing records.`,
+      'success'
+    );
+    const activeUser = firebaseUser || auth.currentUser;
+    if (activeUser) {
+      try {
+        await syncPartnerToFirestore(activeUser.uid, partnerToSync, false);
+      } catch (err) {
+        console.error(err);
+      }
+    }
   };
 
   const [editorClientId, setEditorClientId] = useState<string>('');
@@ -408,9 +648,12 @@ export default function App() {
           ? totalAmount
           : Number(nextDoc.amountPaid) || 0;
 
-      const remainingDues = Math.max(0, totalAmount - amountPaid);
+      const remainingDues =
+        totalAmount < 0
+          ? totalAmount - amountPaid
+          : Math.max(0, totalAmount - amountPaid);
       const status =
-        remainingDues === 0
+        remainingDues <= 0
           ? 'Paid'
           : amountPaid > 0
           ? 'Partially Paid'
@@ -428,15 +671,16 @@ export default function App() {
         status,
       };
 
+      const isPerMessageOnly = billingType === 'per_message';
       updatedClientForSync = {
         ...target,
-        softwareCharges,
+        softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
         whatsappEnabled: whatsappCharges > 0 ? true : target.whatsappEnabled,
-        whatsappBillingType: billingType,
-        whatsappRate,
-        whatsappMessages,
-        whatsappCharges,
-        chatbotCharges,
+        whatsappBillingType: isPerMessageOnly ? target.whatsappBillingType : billingType,
+        whatsappRate: isPerMessageOnly ? target.whatsappRate : Math.max(0, whatsappRate),
+        whatsappMessages: isPerMessageOnly ? target.whatsappMessages : Math.max(0, whatsappMessages),
+        whatsappCharges: isPerMessageOnly ? target.whatsappCharges : Math.max(0, whatsappCharges),
+        chatbotCharges: chatbotCharges >= 0 ? chatbotCharges : target.chatbotCharges,
         monthlyRecords: {
           ...target.monthlyRecords,
           [month]: {
@@ -918,6 +1162,22 @@ export default function App() {
   }, [activeClients, partners, activeExpenses, selectedMonth]);
 
   const handleResetMonthlyExpenses = async () => {
+    const prevExpenses = [...expenses];
+    const prevPartners = [...partners];
+    const historyEntry: DeletedHistoryItem = {
+      id: `del-reset-${Date.now()}`,
+      type: 'monthly_reset',
+      title: `Monthly Expenses & Partner Payouts Reset (${selectedMonth})`,
+      subtitle: `${prevExpenses.length} expenses and ${prevPartners.length} partner payout records`,
+      deletedAt: new Date().toISOString(),
+      payload: {
+        month: selectedMonth,
+        expenses: prevExpenses,
+        partnersSnapshot: prevPartners,
+      },
+    };
+    await pushDeletedHistory(historyEntry);
+
     setExpenses([]);
     const updatedPartners = partners.map((p) => ({
       ...p,
@@ -933,7 +1193,8 @@ export default function App() {
     showCenterPopup(
       'Expenses Reset',
       `Monthly expenses for ${selectedMonth} have been reset to 0.`,
-      'info'
+      'info',
+      () => void handleRestoreDeletedItem(historyEntry.id, historyEntry)
     );
     const activeUser = firebaseUser || auth.currentUser;
     if (activeUser) {
@@ -1040,25 +1301,29 @@ export default function App() {
       softwareCharges + whatsappCharges + chatbotCharges;
     const totalAmount = currentMonthTotal + previousDues;
     const amountPaid = Number(docData.amountPaid) || 0;
-    const remainingDues = Math.max(0, totalAmount - amountPaid);
+    const remainingDues =
+      totalAmount < 0
+        ? totalAmount - amountPaid
+        : Math.max(0, totalAmount - amountPaid);
     const status =
-      remainingDues === 0
+      remainingDues <= 0
         ? 'Paid'
         : amountPaid > 0
         ? 'Partially Paid'
         : 'Unpaid';
 
+    const isPerMessageOnly = billingType === 'per_message';
     const updatedClient: ClientEntity = {
       ...target,
       name: docData.clientName || target.name,
       phone: docData.clientPhone || target.phone,
       address: docData.clientAddress || target.address,
-      softwareCharges,
-      whatsappBillingType: billingType,
-      whatsappRate,
-      whatsappMessages,
-      whatsappCharges,
-      chatbotCharges,
+      softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
+      whatsappBillingType: isPerMessageOnly ? target.whatsappBillingType : billingType,
+      whatsappRate: isPerMessageOnly ? target.whatsappRate : Math.max(0, whatsappRate),
+      whatsappMessages: isPerMessageOnly ? target.whatsappMessages : Math.max(0, whatsappMessages),
+      whatsappCharges: isPerMessageOnly ? target.whatsappCharges : Math.max(0, whatsappCharges),
+      chatbotCharges: chatbotCharges >= 0 ? chatbotCharges : target.chatbotCharges,
       monthlyRecords: {
         ...target.monthlyRecords,
         [month]: {
@@ -1214,24 +1479,24 @@ export default function App() {
     const ts = createPaymentTimestamp(month);
     const affectedMonths = new Set<string>([month]);
 
-    // 1. Process prior month payments if user paid towards overdue balances
+    // 1. Process prior month payments or negative adjustments if user adjusted overdue balances
     if (priorMonthPayments && priorMonthPayments.length > 0) {
       priorMonthPayments.forEach((pItem) => {
-        if (pItem.amount <= 0 || pItem.month === month) return;
+        if (pItem.amount === 0 || pItem.month === month) return;
         const priorMonth = pItem.month;
         affectedMonths.add(priorMonth);
         const priorRec = getOrComputeMonthlyRecord(
           { ...target, monthlyRecords: updatedRecords },
           priorMonth
         );
-        const priorPaidNow = Math.max(0, pItem.amount);
+        const priorPaidNow = pItem.amount;
         const priorNewTotalPaid = priorRec.amountPaid + priorPaidNow;
-        const priorNewRemaining = Math.max(
-          0,
-          priorRec.totalAmount - priorNewTotalPaid
-        );
+        const priorNewRemaining =
+          priorRec.totalAmount < 0
+            ? priorRec.totalAmount - priorNewTotalPaid
+            : Math.max(0, priorRec.totalAmount - priorNewTotalPaid);
         const priorNewStatus: PaymentStatus =
-          priorNewRemaining === 0
+          priorNewRemaining <= 0
             ? 'Paid'
             : priorNewTotalPaid > 0
             ? 'Partially Paid'
@@ -1245,8 +1510,8 @@ export default function App() {
           amount: priorPaidNow,
           method,
           note: note.trim()
-            ? `${note.trim()} (Paid towards ${priorMonth} dues in ${month})`
-            : `Paid towards ${priorMonth} dues in ${month}`,
+            ? `${note.trim()} (${priorPaidNow < 0 ? 'Adjusted' : 'Paid'} towards ${priorMonth} dues in ${month})`
+            : `${priorPaidNow < 0 ? 'Negative adjustment towards' : 'Paid towards'} ${priorMonth} dues in ${month}`,
           billingMonth: priorMonth,
           paymentFromAccountId: accountId,
           paymentFromAccountName: accountName,
@@ -1286,9 +1551,12 @@ export default function App() {
           if (updatedRecords[mName]) {
             const cur = updatedRecords[mName];
             const newTot = cur.currentMonthTotal + carried;
-            const newRem = Math.max(0, newTot - cur.amountPaid);
+            const newRem =
+              newTot < 0
+                ? newTot - cur.amountPaid
+                : Math.max(0, newTot - cur.amountPaid);
             const newStat: PaymentStatus =
-              newRem === 0
+              newRem <= 0
                 ? 'Paid'
                 : cur.amountPaid > 0
                 ? 'Partially Paid'
@@ -1320,7 +1588,7 @@ export default function App() {
       explicitWhatsappCharges !== undefined
         ? explicitWhatsappCharges
         : billingType === 'per_month'
-        ? (whatsappRate > 0
+        ? (whatsappRate !== 0
             ? whatsappRate
             : Number(currentRec.whatsappCharges) ||
               Number(target.whatsappCharges) ||
@@ -1329,26 +1597,30 @@ export default function App() {
     const currentMonthTotal =
       softwareCharges + whatsappCharges + chatbotCharges;
     const totalAmount = currentMonthTotal + currentRec.previousDues;
-    const newTotalPaid = Math.min(
-      totalAmount,
-      currentRec.amountPaid + Math.max(0, amountPaidNow)
-    );
-    const newRemaining = Math.max(0, totalAmount - newTotalPaid);
+    const newTotalPaid = currentRec.amountPaid + amountPaidNow;
+    const newRemaining =
+      totalAmount < 0
+        ? totalAmount - newTotalPaid
+        : Math.max(0, totalAmount - newTotalPaid);
     const newStatus: PaymentStatus =
-      newRemaining === 0
+      newRemaining <= 0
         ? 'Paid'
         : newTotalPaid > 0
         ? 'Partially Paid'
         : 'Unpaid';
+
+    const resolvedNote =
+      note.trim() ||
+      (amountPaidNow < 0 ? 'Negative Balance Adjustment' : undefined);
 
     const newPaymentTx: PaymentTransaction = {
       id: `pay-${Date.now()}`,
       date: ts.date,
       time: ts.time,
       day: ts.day,
-      amount: Math.max(0, amountPaidNow),
+      amount: amountPaidNow,
       method,
-      note: note.trim() || undefined,
+      note: resolvedNote,
       billingMonth: month,
       paymentFromAccountId: accountId,
       paymentFromAccountName: accountName,
@@ -1369,7 +1641,7 @@ export default function App() {
       remainingDues: newRemaining,
       status: newStatus,
       payments:
-        amountPaidNow > 0
+        amountPaidNow !== 0
           ? [newPaymentTx, ...(currentRec.payments || [])]
           : currentRec.payments || [],
     };
@@ -1384,9 +1656,12 @@ export default function App() {
         if (updatedRecords[nextM]) {
           const nextRec = updatedRecords[nextM];
           const nextTotal = nextRec.currentMonthTotal + carryDues;
-          const nextRemaining = Math.max(0, nextTotal - nextRec.amountPaid);
+          const nextRemaining =
+            nextTotal < 0
+              ? nextTotal - nextRec.amountPaid
+              : Math.max(0, nextTotal - nextRec.amountPaid);
           const nextStatus: PaymentStatus =
-            nextRemaining === 0
+            nextRemaining <= 0
               ? 'Paid'
               : nextRec.amountPaid > 0
               ? 'Partially Paid'
@@ -1404,14 +1679,26 @@ export default function App() {
       }
     }
 
+    // Per-message WhatsApp billing applies ONLY to the selected month, never mutating other months' defaults
+    const isPerMessageOnly = billingType === 'per_message';
     const updatedClient: ClientEntity = {
       ...target,
-      softwareCharges,
-      whatsappBillingType: billingType,
-      whatsappRate: billingType === 'per_month' ? 0 : whatsappRate,
-      whatsappMessages: billingType === 'per_month' ? 0 : whatsappMessages,
-      whatsappCharges,
-      chatbotCharges,
+      softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
+      whatsappBillingType: isPerMessageOnly ? target.whatsappBillingType : billingType,
+      whatsappRate: isPerMessageOnly
+        ? target.whatsappRate
+        : billingType === 'per_month'
+        ? 0
+        : Math.max(0, whatsappRate),
+      whatsappMessages: isPerMessageOnly
+        ? target.whatsappMessages
+        : billingType === 'per_month'
+        ? 0
+        : Math.max(0, whatsappMessages),
+      whatsappCharges: isPerMessageOnly
+        ? target.whatsappCharges
+        : Math.max(0, whatsappCharges),
+      chatbotCharges: chatbotCharges >= 0 ? chatbotCharges : target.chatbotCharges,
       monthlyRecords: updatedRecords,
     };
 
@@ -1442,6 +1729,7 @@ export default function App() {
             whatsappMessages: recForMonth.whatsappMessages,
             whatsappCharges: recForMonth.whatsappCharges,
             chatbotCharges: recForMonth.chatbotCharges,
+            previousDues: recForMonth.previousDues,
             currentMonthTotal: recForMonth.currentMonthTotal,
             totalAmount: recForMonth.totalAmount,
             amountPaid: recForMonth.amountPaid,
@@ -1461,6 +1749,165 @@ export default function App() {
         buildEditableInvoiceFromClient(updatedCompany, updatedClient, month)
       );
     }
+
+    const activeUser = firebaseUser || auth.currentUser;
+    if (activeUser) {
+      try {
+        await Promise.all([
+          syncClientToFirestore(activeUser.uid, updatedClient, false),
+          syncWorkspaceProfileToFirestore(activeUser.uid, updatedCompany),
+        ]);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const handleUndoLastClientPayment = async (
+    clientId: string,
+    month: string
+  ) => {
+    const target = clients.find((c) => c.id === clientId);
+    if (!target) return;
+
+    const currentRec = getOrComputeMonthlyRecord(target, month);
+    const paymentsList = currentRec.payments || [];
+    const lastTx = paymentsList[0];
+    if (!lastTx && currentRec.amountPaid === 0) {
+      showCenterPopup(
+        'No Payment to Undo',
+        `${target.name} does not have any recorded payment in ${month}.`,
+        'info'
+      );
+      return;
+    }
+
+    const revertedAmount = lastTx ? Number(lastTx.amount) || 0 : currentRec.amountPaid;
+    const nextPayments = lastTx ? paymentsList.slice(1) : [];
+    const nextPaid = lastTx ? currentRec.amountPaid - revertedAmount : 0;
+    const nextRemaining =
+      currentRec.totalAmount < 0
+        ? currentRec.totalAmount - nextPaid
+        : Math.max(0, currentRec.totalAmount - nextPaid);
+    const nextStatus: PaymentStatus =
+      nextRemaining <= 0
+        ? 'Paid'
+        : nextPaid > 0
+        ? 'Partially Paid'
+        : 'Unpaid';
+
+    const historyEntry: DeletedHistoryItem = {
+      id: `del-client-pay-${Date.now()}`,
+      type: 'client_payment',
+      title: `Last Payment Undone: ${target.name}`,
+      subtitle: `${month} · Reverted: ${company.currency || 'Rs.'} ${revertedAmount.toLocaleString()}${lastTx ? ` (${lastTx.date})` : ''}`,
+      deletedAt: new Date().toISOString(),
+      payload: {
+        clientId: target.id,
+        clientName: target.name,
+        month,
+        previousClientMonthlyRecord: currentRec,
+      },
+    };
+    await pushDeletedHistory(historyEntry);
+
+    const updatedRecords = {
+      ...(target.monthlyRecords || {}),
+      [month]: {
+        ...currentRec,
+        amountPaid: nextPaid,
+        remainingDues: nextRemaining,
+        status: nextStatus,
+        payments: nextPayments,
+      },
+    };
+
+    const affectedMonths = new Set<string>([month]);
+    const startIdx = AVAILABLE_MONTHS.indexOf(month);
+    if (startIdx !== -1) {
+      let carryDues = nextRemaining;
+      for (let i = startIdx + 1; i < AVAILABLE_MONTHS.length; i++) {
+        const nextM = AVAILABLE_MONTHS[i];
+        if (updatedRecords[nextM]) {
+          const nextRec = updatedRecords[nextM];
+          const nextTotal = nextRec.currentMonthTotal + carryDues;
+          const nextRem =
+            nextTotal < 0
+              ? nextTotal - nextRec.amountPaid
+              : Math.max(0, nextTotal - nextRec.amountPaid);
+          const nextStat: PaymentStatus =
+            nextRem <= 0
+              ? 'Paid'
+              : nextRec.amountPaid > 0
+              ? 'Partially Paid'
+              : 'Unpaid';
+          updatedRecords[nextM] = {
+            ...nextRec,
+            previousDues: carryDues,
+            totalAmount: nextTotal,
+            remainingDues: nextRem,
+            status: nextStat,
+          };
+          affectedMonths.add(nextM);
+          carryDues = nextRem;
+        }
+      }
+    }
+
+    const updatedClient: ClientEntity = {
+      ...target,
+      monthlyRecords: updatedRecords,
+    };
+
+    setClients((prev) =>
+      prev.map((c) => (c.id === clientId ? updatedClient : c))
+    );
+
+    let updatedCompany = companyRef.current;
+    if (
+      updatedCompany.receiptLog?.some(
+        (r) => r.clientId === clientId && affectedMonths.has(r.month)
+      )
+    ) {
+      const updatedLog = updatedCompany.receiptLog.map((r) => {
+        if (r.clientId === clientId && affectedMonths.has(r.month)) {
+          const recForMonth = updatedRecords[r.month];
+          if (!recForMonth) return r;
+          const docData = buildEditableInvoiceFromClient(
+            updatedCompany,
+            updatedClient,
+            r.month
+          );
+          return {
+            ...r,
+            previousDues: recForMonth.previousDues,
+            currentMonthTotal: recForMonth.currentMonthTotal,
+            totalAmount: recForMonth.totalAmount,
+            amountPaid: recForMonth.amountPaid,
+            remainingDues: recForMonth.remainingDues,
+            status: recForMonth.status,
+            doc: docData,
+          };
+        }
+        return r;
+      });
+      updatedCompany = { ...updatedCompany, receiptLog: updatedLog };
+      setCompany(updatedCompany);
+    }
+
+    if (editorClientId === clientId) {
+      setInvoiceDoc(
+        buildEditableInvoiceFromClient(updatedCompany, updatedClient, month)
+      );
+    }
+
+    showCenterPopup(
+      'Last Payment Undone',
+      `Reverted ${company.currency || 'Rs.'} ${revertedAmount.toLocaleString()} payment for ${target.name} (${month}).`,
+      'info',
+      () => void handleRestoreDeletedItem(historyEntry.id, historyEntry),
+      'Restore'
+    );
 
     const activeUser = firebaseUser || auth.currentUser;
     if (activeUser) {
@@ -1525,14 +1972,25 @@ export default function App() {
         ? 'Partially Paid'
         : 'Unpaid';
 
+    const isPerMessageOnly = billingType === 'per_message';
     const updatedClient: ClientEntity = {
       ...target,
-      softwareCharges,
-      whatsappBillingType: billingType,
-      whatsappRate: billingType === 'per_month' ? 0 : whatsappRate,
-      whatsappMessages: billingType === 'per_month' ? 0 : whatsappMessages,
-      whatsappCharges,
-      chatbotCharges,
+      softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
+      whatsappBillingType: isPerMessageOnly ? target.whatsappBillingType : billingType,
+      whatsappRate: isPerMessageOnly
+        ? target.whatsappRate
+        : billingType === 'per_month'
+        ? 0
+        : Math.max(0, whatsappRate),
+      whatsappMessages: isPerMessageOnly
+        ? target.whatsappMessages
+        : billingType === 'per_month'
+        ? 0
+        : Math.max(0, whatsappMessages),
+      whatsappCharges: isPerMessageOnly
+        ? target.whatsappCharges
+        : Math.max(0, whatsappCharges),
+      chatbotCharges: chatbotCharges >= 0 ? chatbotCharges : target.chatbotCharges,
       monthlyRecords: {
         ...target.monthlyRecords,
         [month]: {
@@ -2023,6 +2481,19 @@ export default function App() {
 
   const handleDeleteClient = async (clientId: string) => {
     const deletedTarget = clients.find((c) => c.id === clientId);
+    const historyEntry: DeletedHistoryItem | null = deletedTarget
+      ? {
+          id: `del-client-${Date.now()}`,
+          type: 'client',
+          title: `${term.singular}: ${deletedTarget.name}`,
+          subtitle: `Phone: ${deletedTarget.phone || 'N/A'}`,
+          deletedAt: new Date().toISOString(),
+          payload: { client: deletedTarget },
+        }
+      : null;
+    if (historyEntry) {
+      await pushDeletedHistory(historyEntry);
+    }
     const remaining = clients.filter((c) => c.id !== clientId);
     setClients(remaining);
     if (editorClientId === clientId) {
@@ -2035,7 +2506,10 @@ export default function App() {
     showCenterPopup(
       `${term.singular} Deleted`,
       `${deletedTarget?.name || term.singular} has been removed.`,
-      'delete'
+      'delete',
+      historyEntry
+        ? () => void handleRestoreDeletedItem(historyEntry.id, historyEntry)
+        : undefined
     );
     const activeUser = firebaseUser || auth.currentUser;
     if (activeUser) {
@@ -2103,11 +2577,28 @@ export default function App() {
   };
 
   const handleDeleteExpense = async (expenseId: string) => {
+    const deletedExp = expenses.find((e) => e.id === expenseId);
+    const historyEntry: DeletedHistoryItem | null = deletedExp
+      ? {
+          id: `del-exp-${Date.now()}`,
+          type: 'expense',
+          title: `Expense: ${deletedExp.description}`,
+          subtitle: `${company.currency || 'Rs.'} ${deletedExp.amount.toLocaleString()} · ${deletedExp.category} · ${deletedExp.month}`,
+          deletedAt: new Date().toISOString(),
+          payload: { expense: deletedExp },
+        }
+      : null;
+    if (historyEntry) {
+      await pushDeletedHistory(historyEntry);
+    }
     setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
     showCenterPopup(
       'Expense Deleted',
       'The expense entry has been removed.',
-      'delete'
+      'delete',
+      historyEntry
+        ? () => void handleRestoreDeletedItem(historyEntry.id, historyEntry)
+        : undefined
     );
     const activeUser = firebaseUser || auth.currentUser;
     if (activeUser) {
@@ -2249,18 +2740,41 @@ export default function App() {
         }
       }
     } else {
-      const toRemoveIds = expenses
-        .filter(
-          (e) =>
-            e.id === autoExpenseId ||
-            (e.month === month &&
-              (e.partnerId === partnerId ||
-                e.id.includes(partnerId) ||
-                (e.category === 'Partner Payout' &&
-                  e.partnerName?.trim().toLowerCase() ===
-                    target.name.trim().toLowerCase())))
-        )
-        .map((e) => e.id);
+      const prevMonthRec = target.paidMonths[month];
+      const removedExpenses = expenses.filter(
+        (e) =>
+          e.id === autoExpenseId ||
+          (e.month === month &&
+            (e.partnerId === partnerId ||
+              e.id.includes(partnerId) ||
+              (e.category === 'Partner Payout' &&
+                e.partnerName?.trim().toLowerCase() ===
+                  target.name.trim().toLowerCase())))
+      );
+      const historyEntry: DeletedHistoryItem | null =
+        prevMonthRec &&
+        (prevMonthRec.amountPaid ||
+          prevMonthRec.paid ||
+          (prevMonthRec.payments && prevMonthRec.payments.length > 0))
+          ? {
+              id: `del-part-pay-${Date.now()}`,
+              type: 'partner_payment',
+              title: `Partner Payment Cleared: ${target.name}`,
+              subtitle: `${month} · Paid: ${company.currency || 'Rs.'} ${Number(prevMonthRec.amountPaid || 0).toLocaleString()}`,
+              deletedAt: new Date().toISOString(),
+              payload: {
+                partnerId: target.id,
+                partnerName: target.name,
+                month,
+                previousPaidMonthRecord: prevMonthRec,
+                expenses: removedExpenses,
+              },
+            }
+          : null;
+      if (historyEntry) {
+        await pushDeletedHistory(historyEntry);
+      }
+      const toRemoveIds = removedExpenses.map((e) => e.id);
       if (!toRemoveIds.includes(autoExpenseId)) {
         toRemoveIds.push(autoExpenseId);
       }
@@ -2268,7 +2782,10 @@ export default function App() {
       showCenterPopup(
         'Marked Unpaid',
         `${target.name} marked as Unpaid and removed from monthly expenses.`,
-        'info'
+        'info',
+        historyEntry
+          ? () => void handleRestoreDeletedItem(historyEntry.id, historyEntry)
+          : undefined
       );
       if (activeUser) {
         try {
@@ -2446,18 +2963,42 @@ export default function App() {
         }
       }
     } else {
-      const toRemoveIds = expenses
-        .filter(
-          (e) =>
-            e.id === autoExpenseId ||
-            (e.month === month &&
-              (e.partnerId === partnerId ||
-                e.id.includes(partnerId) ||
-                (e.category === 'Partner Payout' &&
-                  e.partnerName?.trim().toLowerCase() ===
-                    target.name.trim().toLowerCase())))
-        )
-        .map((e) => e.id);
+      const removedExpenses = expenses.filter(
+        (e) =>
+          e.id === autoExpenseId ||
+          (e.month === month &&
+            (e.partnerId === partnerId ||
+              e.id.includes(partnerId) ||
+              (e.category === 'Partner Payout' &&
+                e.partnerName?.trim().toLowerCase() ===
+                  target.name.trim().toLowerCase())))
+      );
+      const historyEntry: DeletedHistoryItem | null =
+        existingMonthRec &&
+        (existingMonthRec.amountPaid ||
+          existingMonthRec.paid ||
+          (existingMonthRec.payments && existingMonthRec.payments.length > 0))
+          ? {
+              id: `del-part-pay-${Date.now()}`,
+              type: 'partner_payment',
+              title: `Partner Payment Cleared: ${target.name}`,
+              subtitle: `${month} · Paid: ${company.currency || 'Rs.'} ${Number(
+                existingMonthRec.amountPaid || existingPaid || 0
+              ).toLocaleString()}`,
+              deletedAt: new Date().toISOString(),
+              payload: {
+                partnerId: target.id,
+                partnerName: target.name,
+                month,
+                previousPaidMonthRecord: existingMonthRec,
+                expenses: removedExpenses,
+              },
+            }
+          : null;
+      if (historyEntry) {
+        await pushDeletedHistory(historyEntry);
+      }
+      const toRemoveIds = removedExpenses.map((e) => e.id);
       if (!toRemoveIds.includes(autoExpenseId)) {
         toRemoveIds.push(autoExpenseId);
       }
@@ -2465,7 +3006,10 @@ export default function App() {
       showCenterPopup(
         'Marked Unpaid',
         `${target.name} marked as Unpaid and removed from monthly expenses.`,
-        'info'
+        'info',
+        historyEntry
+          ? () => void handleRestoreDeletedItem(historyEntry.id, historyEntry)
+          : undefined
       );
       if (activeUser) {
         try {
@@ -2491,24 +3035,48 @@ export default function App() {
 
   const handleDeletePartner = async (partnerId: string) => {
     const deletedPartner = partners.find((p) => p.id === partnerId);
+    const removedExpenses = expenses.filter(
+      (e) =>
+        e.partnerId === partnerId ||
+        e.id.includes(partnerId) ||
+        (deletedPartner &&
+          e.partnerName?.trim().toLowerCase() ===
+            deletedPartner.name.trim().toLowerCase())
+    );
+    const paidMonthsCount = deletedPartner
+      ? Object.values(deletedPartner.paidMonths || {}).filter(
+          (m) => m && (m.paid || Number(m.amountPaid) > 0 || (m.payments && m.payments.length > 0))
+        ).length
+      : 0;
+    const historyEntry: DeletedHistoryItem | null = deletedPartner
+      ? {
+          id: `del-partner-${Date.now()}`,
+          type: 'partner',
+          title: `Partner Deleted: ${deletedPartner.name}`,
+          subtitle: `${paidMonthsCount} paid month record(s) · ${removedExpenses.length} payout expense(s)`,
+          deletedAt: new Date().toISOString(),
+          payload: {
+            partner: deletedPartner,
+            expenses: removedExpenses,
+          },
+        }
+      : null;
+    if (historyEntry) {
+      await pushDeletedHistory(historyEntry);
+    }
+
     setPartners((prev) => prev.filter((p) => p.id !== partnerId));
-    const toRemoveIds = expenses
-      .filter(
-        (e) =>
-          e.partnerId === partnerId ||
-          e.id.includes(partnerId) ||
-          (deletedPartner &&
-            e.partnerName?.trim().toLowerCase() ===
-              deletedPartner.name.trim().toLowerCase())
-      )
-      .map((e) => e.id);
+    const toRemoveIds = removedExpenses.map((e) => e.id);
     if (toRemoveIds.length > 0) {
       setExpenses((prev) => prev.filter((e) => !toRemoveIds.includes(e.id)));
     }
     showCenterPopup(
       'Partner Deleted',
       `${deletedPartner?.name || 'Partner'} has been removed.`,
-      'delete'
+      'delete',
+      historyEntry
+        ? () => void handleRestoreDeletedItem(historyEntry.id, historyEntry)
+        : undefined
     );
     const activeUser = firebaseUser || auth.currentUser;
     if (activeUser) {
@@ -3012,6 +3580,7 @@ export default function App() {
               onSaveClient={handleSaveClient}
               onDeleteClient={handleDeleteClient}
               onRecordPaymentWithCharges={handleRecordPaymentWithCharges}
+              onUndoLastClientPayment={handleUndoLastClientPayment}
               onGenerateInvoiceWithCharges={handleGenerateInvoiceWithCharges}
               onQuickDownloadInvoice={handleQuickDownloadInvoice}
               onQuickPrintInvoice={handleQuickPrintInvoice}
@@ -3105,6 +3674,10 @@ export default function App() {
               onToggleClientEnabled={handleToggleClientEnabled}
               onDeleteClient={handleDeleteClient}
               onUpdateCompany={handleUpdateCompany}
+              deletedHistory={company.deletedHistory || []}
+              onRestoreDeletedItem={handleRestoreDeletedItem}
+              onClearDeletedItem={handleClearDeletedItem}
+              onRestoreOrphanPartner={handleRestoreOrphanPartner}
             />
           )}
 
@@ -3151,6 +3724,29 @@ export default function App() {
             <p className="text-xs text-slate-600 mt-1">
               {centerPopup.message}
             </p>
+            {centerPopup.undoAction && (
+              <div className="mt-4 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = centerPopup.undoAction;
+                    setCenterPopup(null);
+                    fn?.();
+                  }}
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{centerPopup.undoLabel || 'Undo'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCenterPopup(null)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

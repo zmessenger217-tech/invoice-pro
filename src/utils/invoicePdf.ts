@@ -1,6 +1,13 @@
 import { jsPDF } from 'jspdf';
-import { formatCurrency } from '../data/initialData';
 import {
+  formatCurrency,
+  getDueDateForMonth,
+  getIssueDateForMonth,
+  getOrComputeMonthlyRecord,
+} from '../data/initialData';
+import {
+  ClientEntity,
+  CompanyProfile,
   InvoiceEditableDocument,
   InvoiceTheme,
   PaymentQrCodeItem,
@@ -9,6 +16,144 @@ import {
   DEFAULT_BRAND_LOGO_DATA_URL,
   resolveActiveLogoUrl,
 } from './usePWAInstall';
+
+export function buildEditableInvoiceFromClient(
+  company: CompanyProfile,
+  client: ClientEntity | undefined,
+  month: string
+): InvoiceEditableDocument {
+  const defaultIssueDate = getIssueDateForMonth(
+    month,
+    company.defaultIssueDate
+  );
+  const defaultDueDate = getDueDateForMonth(month, company.defaultDueDate);
+  const headerTitle = company.invoiceHeaderTitle || 'INVOICE';
+  const headerNote =
+    company.invoiceHeaderNote ??
+    'Official Monthly Software & Communication Billing Statement';
+  const footerThankYou =
+    company.invoiceFooterThankYou || 'Thank you for your business & trust!';
+  const footerTerms =
+    company.invoiceFooterTerms ??
+    'Please remit payment by the due date via Bank Transfer or scan the QR code to pay online.';
+  const qrLabel = company.qrLabel || 'Scan to Pay';
+  const showQrCode = company.showQrCode !== false;
+  const theme = company.invoiceTheme || 'royal-blue';
+  const softwareLabel = company.defaultSoftwareLabel || 'Software Charges';
+  const chatbotLabel = company.defaultChatbotLabel || 'Chatbot Charges';
+
+  if (!client) {
+    return {
+      id: `draft-${month}`,
+      clientId: '',
+      headerTitle,
+      headerNote,
+      invoiceNumber: 'INV-001',
+      invoiceDate: defaultIssueDate,
+      dueDate: defaultDueDate,
+      billingMonth: month,
+      companyName: company.name || 'Your Company Name',
+      companyTagline:
+        company.tagline || 'Smart Solutions for Better Education',
+      companyPhone: company.phone || '',
+      companyEmail: company.email || '',
+      companyWebsite: company.website || '',
+      companyOwnerName: company.ownerName,
+      clientName: '',
+      clientAddress: '',
+      clientPhone: '',
+      clientOwnerName: '',
+      softwareLabel,
+      softwareCharges: 0,
+      whatsappLabel: 'WhatsApp Charges (0 × 0)',
+      whatsappRate: 0,
+      whatsappMessages: 0,
+      whatsappCharges: 0,
+      chatbotLabel,
+      chatbotCharges: 0,
+      previousDuesLabel: 'Previous Dues',
+      previousDues: 0,
+      amountPaid: 0,
+      invoiceNote: company.defaultInvoiceNote || '',
+      footerThankYou,
+      footerTerms,
+      qrLabel,
+      showQrCode,
+      logoDataUrl: resolveActiveLogoUrl(company.logoDataUrl),
+      qrCodeDataUrl: company.qrCodeDataUrl,
+      qrCodes: company.qrCodes,
+      theme,
+      status: 'Unpaid',
+    };
+  }
+
+  const rec = getOrComputeMonthlyRecord(client, month);
+  const isPerMonthWhatsapp =
+    rec.whatsappBillingType === 'per_month' ||
+    (rec.whatsappCharges > 0 &&
+      (rec.whatsappRate === 0 || rec.whatsappMessages === 0));
+  const whatsappLabel = isPerMonthWhatsapp
+    ? 'WhatsApp Charges'
+    : `WhatsApp Charges (${rec.whatsappRate} × ${rec.whatsappMessages.toLocaleString()})`;
+
+  const savedReceiptForMonth = (company.receiptLog || []).find(
+    (r) => r.clientId === client.id && r.month === month
+  );
+  const resolvedInvoiceNote =
+    rec.invoiceNote !== undefined
+      ? rec.invoiceNote
+      : savedReceiptForMonth?.invoiceNote ||
+        savedReceiptForMonth?.doc?.invoiceNote ||
+        company.defaultInvoiceNote ||
+        '';
+
+  return {
+    id: `${client.id}-${month}`,
+    clientId: client.id,
+    headerTitle,
+    headerNote,
+    invoiceNumber: rec.invoiceNumber || 'INV-001',
+    invoiceDate: getIssueDateForMonth(
+      month,
+      company.defaultIssueDate || rec.invoiceDate
+    ),
+    dueDate: getDueDateForMonth(month, company.defaultDueDate || rec.dueDate),
+    billingMonth: month,
+    companyName: company.name || 'Your Company Name',
+    companyTagline: company.tagline,
+    companyPhone: company.phone,
+    companyEmail: company.email,
+    companyWebsite: company.website,
+    companyOwnerName: company.ownerName,
+    clientName: client.name,
+    clientAddress: client.address,
+    clientPhone: client.phone,
+    clientOwnerName: client.ownerName,
+    softwareLabel,
+    softwareCharges: rec.softwareCharges,
+    whatsappLabel,
+    whatsappBillingType: isPerMonthWhatsapp ? 'per_month' : 'per_message',
+    whatsappRate: rec.whatsappRate,
+    whatsappMessages: rec.whatsappMessages,
+    whatsappCharges: rec.whatsappCharges,
+    chatbotLabel,
+    chatbotCharges: rec.chatbotCharges,
+    previousDuesLabel: rec.previousDuesLabel || 'Previous Dues',
+    previousDues: rec.previousDues,
+    amountPaid: rec.amountPaid,
+    invoiceNote: resolvedInvoiceNote,
+    footerThankYou,
+    footerTerms,
+    qrLabel,
+    showQrCode,
+    logoDataUrl: resolveActiveLogoUrl(company.logoDataUrl),
+    qrCodeDataUrl: company.qrCodeDataUrl,
+    qrCodes: company.qrCodes,
+    theme,
+    status: rec.status,
+    payments: rec.payments || [],
+  };
+}
 
 export function getResolvedQrCodes(docData: {
   qrCodes?: PaymentQrCodeItem[];
@@ -1135,17 +1280,16 @@ export function printInvoiceDocument(
 }
 
 /**
- * Prepares WhatsApp invoice share WITHOUT downloading the PDF file.
+ * Builds synchronous WhatsApp share link & message text for one invoice.
  */
-export async function prepareWhatsAppPdfShare(
+export function buildWhatsAppInvoiceShareData(
   docData: InvoiceEditableDocument,
   currency = 'Rs.'
-): Promise<{
+): {
   filename: string;
   whatsappUrl: string;
   messageText: string;
-  sharedNatively: boolean;
-}> {
+} {
   const filename = getClientPdfFilename(docData);
 
   const currentMonthTotal =
@@ -1155,7 +1299,10 @@ export async function prepareWhatsAppPdfShare(
   const previousDues = Number(docData.previousDues) || 0;
   const totalAmount = currentMonthTotal + previousDues;
   const amountPaid = Number(docData.amountPaid) || 0;
-  const remainingDues = Math.max(0, totalAmount - amountPaid);
+  const remainingDues =
+    totalAmount < 0
+      ? totalAmount - amountPaid
+      : Math.max(0, totalAmount - amountPaid);
 
   const lines = [
     `*${docData.companyName || 'InvoicePro'}* — ${docData.headerTitle || 'Official Invoice'}`,
@@ -1170,7 +1317,7 @@ export async function prepareWhatsAppPdfShare(
     `*Current Month Total:* ${formatCurrency(currentMonthTotal, currency)}`,
   ];
 
-  if (previousDues > 0) {
+  if (previousDues !== 0) {
     lines.push(
       `*${docData.previousDuesLabel}:* ${formatCurrency(previousDues, currency)}`
     );
@@ -1186,13 +1333,14 @@ export async function prepareWhatsAppPdfShare(
   if (docData.payments && docData.payments.length > 0) {
     lines.push(``, `*Payment Record:*`);
     docData.payments.forEach((tx, idx) => {
+      const txFormatted =
+        tx.amount < 0
+          ? `-${formatCurrency(Math.abs(tx.amount), currency)}`
+          : formatCurrency(tx.amount, currency);
       lines.push(
         `${idx + 1}. ${tx.day ? `${tx.day}, ` : ''}${tx.date}${
           tx.time ? ` at ${tx.time}` : ''
-        } (${tx.billingMonth || docData.billingMonth}) — ${formatCurrency(
-          tx.amount,
-          currency
-        )} via ${tx.method}`
+        } (${tx.billingMonth || docData.billingMonth}) — ${txFormatted} via ${tx.method}`
       );
     });
   }
@@ -1208,6 +1356,30 @@ export async function prepareWhatsAppPdfShare(
   const whatsappUrl = cleanPhone
     ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`
     : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+
+  return {
+    filename,
+    whatsappUrl,
+    messageText,
+  };
+}
+
+/**
+ * Prepares WhatsApp invoice share WITHOUT downloading the PDF file.
+ */
+export async function prepareWhatsAppPdfShare(
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.'
+): Promise<{
+  filename: string;
+  whatsappUrl: string;
+  messageText: string;
+  sharedNatively: boolean;
+}> {
+  const { filename, whatsappUrl, messageText } = buildWhatsAppInvoiceShareData(
+    docData,
+    currency
+  );
 
   // NOTE: Do NOT call pdf.save(filename) here so sharing via WhatsApp never triggers a file download.
   let sharedNatively = false;

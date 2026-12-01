@@ -365,13 +365,15 @@ export function getOrComputeMonthlyRecord(
       : (baseComputedWhatsapp > 0 ? baseComputedWhatsapp : baseDirectWhatsapp);
   const baseChatbot = Number(client.chatbotCharges) || 0;
 
-  // Partner baseline cut for this school
-  const basePartnerSoftware = Number(client.partnerSoftwareCharges) || 0;
-  const basePartnerWhatsapp = Number(client.partnerWhatsappCharges) || 0;
-  const basePartnerChatbot = Number(client.partnerChatbotCharges) || 0;
-  const basePartnerTotal =
-    Number(client.partnerTotalPayment) ||
-    (basePartnerSoftware + basePartnerWhatsapp + basePartnerChatbot);
+  // Partner baseline cut for this school (zero if explicitly disabled)
+  const isBasePartnerDisabled = client.partnerPaymentEnabled === false;
+  const basePartnerSoftware = isBasePartnerDisabled ? 0 : Number(client.partnerSoftwareCharges) || 0;
+  const basePartnerWhatsapp = isBasePartnerDisabled ? 0 : Number(client.partnerWhatsappCharges) || 0;
+  const basePartnerChatbot = isBasePartnerDisabled ? 0 : Number(client.partnerChatbotCharges) || 0;
+  const basePartnerTotal = isBasePartnerDisabled
+    ? 0
+    : Number(client.partnerTotalPayment) ||
+      (basePartnerSoftware + basePartnerWhatsapp + basePartnerChatbot);
 
   if (isPriorToStart) {
     // If user explicitly created or paid a record for this earlier month, honor it
@@ -445,40 +447,72 @@ export function getOrComputeMonthlyRecord(
       : existing?.previousDuesLabel || `Previous Dues (${prevMonth})`;
 
   if (existing) {
-    // If existing record has positive custom charges, keep them; otherwise inherit school base charges so they remain the same all months
+    const hasMonthActivity = Boolean(
+      existing.invoiceGenerated ||
+        (existing.payments && existing.payments.length > 0) ||
+        (existing.amountPaid !== undefined && Number(existing.amountPaid) !== 0)
+    );
+
+    // Keep explicit non-zero/negative custom charges, or 0 if this month already has explicit activity; otherwise inherit school base charges
     const softwareCharges =
-      existing.softwareCharges !== undefined && Number(existing.softwareCharges) > 0
+      existing.softwareCharges !== undefined &&
+      (Number(existing.softwareCharges) !== 0 || hasMonthActivity)
         ? Number(existing.softwareCharges)
         : baseSoftware;
 
     const rawRate =
-      existing.whatsappRate !== undefined && Number(existing.whatsappRate) > 0
+      existing.whatsappRate !== undefined &&
+      (Number(existing.whatsappRate) !== 0 || hasMonthActivity)
         ? Number(existing.whatsappRate)
         : baseWhatsappRate;
     const rawMessages =
-      existing.whatsappMessages !== undefined && Number(existing.whatsappMessages) > 0
+      existing.whatsappMessages !== undefined &&
+      (Number(existing.whatsappMessages) !== 0 || hasMonthActivity)
         ? Number(existing.whatsappMessages)
         : baseWhatsappMessages;
     const computedFromPerMsg = Math.round(rawRate * rawMessages);
-    const savedDirectWhatsapp = Number(existing.whatsappCharges) || baseDirectWhatsapp;
 
     const billingType =
       existing.whatsappBillingType ??
       client.whatsappBillingType ??
-      (savedDirectWhatsapp > 0 && computedFromPerMsg === 0
+      (Number(existing.whatsappCharges || baseDirectWhatsapp) > 0 &&
+      computedFromPerMsg === 0
         ? 'per_month'
         : 'per_message');
 
+    const hasExplicitDirectWhatsapp =
+      existing.whatsappCharges !== undefined &&
+      (Number(existing.whatsappCharges) !== 0 || hasMonthActivity);
+    const savedDirectWhatsapp = hasExplicitDirectWhatsapp
+      ? Number(existing.whatsappCharges)
+      : baseDirectWhatsapp;
+
     let whatsappCharges =
       billingType === 'per_month'
-        ? (savedDirectWhatsapp > 0 ? savedDirectWhatsapp : rawRate > 0 ? rawRate : computedFromPerMsg)
-        : (computedFromPerMsg > 0 ? computedFromPerMsg : savedDirectWhatsapp);
-    if (whatsappCharges === 0 && baseWhatsappCharges > 0) {
+        ? (savedDirectWhatsapp !== 0
+            ? savedDirectWhatsapp
+            : hasExplicitDirectWhatsapp
+            ? 0
+            : rawRate > 0
+            ? rawRate
+            : computedFromPerMsg)
+        : existing.whatsappMessages !== undefined && hasMonthActivity
+        ? computedFromPerMsg
+        : computedFromPerMsg !== 0
+        ? computedFromPerMsg
+        : savedDirectWhatsapp;
+    if (
+      whatsappCharges === 0 &&
+      baseWhatsappCharges > 0 &&
+      !hasMonthActivity &&
+      !hasExplicitDirectWhatsapp
+    ) {
       whatsappCharges = baseWhatsappCharges;
     }
 
     const chatbotCharges =
-      existing.chatbotCharges !== undefined && Number(existing.chatbotCharges) > 0
+      existing.chatbotCharges !== undefined &&
+      (Number(existing.chatbotCharges) !== 0 || hasMonthActivity)
         ? Number(existing.chatbotCharges)
         : baseChatbot;
 
@@ -486,32 +520,48 @@ export function getOrComputeMonthlyRecord(
     const previousDues =
       prevRecord !== undefined ? carriedDues : (existing.previousDues ?? 0);
     const totalAmount = currentMonthTotal + previousDues;
-    const remainingDues = Math.max(0, totalAmount - (existing.amountPaid || 0));
+    const paidVal = Number(existing.amountPaid) || 0;
+    const rawRemaining = totalAmount - paidVal;
+    const remainingDues =
+      totalAmount < 0 ? rawRemaining : Math.max(0, rawRemaining);
     const status =
-      remainingDues === 0
+      remainingDues <= 0
         ? 'Paid'
-        : (existing.amountPaid || 0) > 0
+        : paidVal > 0
         ? 'Partially Paid'
         : 'Unpaid';
 
-    const partnerSoftwareCharges =
-      existing.partnerSoftwareCharges !== undefined && Number(existing.partnerSoftwareCharges) > 0
-        ? Number(existing.partnerSoftwareCharges)
-        : basePartnerSoftware;
-    const partnerWhatsappCharges =
-      existing.partnerWhatsappCharges !== undefined && Number(existing.partnerWhatsappCharges) > 0
-        ? Number(existing.partnerWhatsappCharges)
-        : basePartnerWhatsapp;
-    const partnerChatbotCharges =
-      existing.partnerChatbotCharges !== undefined && Number(existing.partnerChatbotCharges) > 0
-        ? Number(existing.partnerChatbotCharges)
-        : basePartnerChatbot;
-    const partnerTotalPayment =
-      existing.partnerTotalPayment !== undefined && Number(existing.partnerTotalPayment) > 0
-        ? Number(existing.partnerTotalPayment)
-        : (basePartnerTotal > 0
-            ? basePartnerTotal
-            : partnerSoftwareCharges + partnerWhatsappCharges + partnerChatbotCharges);
+    const isRecordPartnerDisabled =
+      existing.partnerPaymentEnabled === false ||
+      (existing.partnerPaymentEnabled === undefined &&
+        client.partnerPaymentEnabled === false);
+
+    const partnerSoftwareCharges = isRecordPartnerDisabled
+      ? 0
+      : existing.partnerSoftwareCharges !== undefined &&
+        Number(existing.partnerSoftwareCharges) > 0
+      ? Number(existing.partnerSoftwareCharges)
+      : basePartnerSoftware;
+    const partnerWhatsappCharges = isRecordPartnerDisabled
+      ? 0
+      : existing.partnerWhatsappCharges !== undefined &&
+        Number(existing.partnerWhatsappCharges) > 0
+      ? Number(existing.partnerWhatsappCharges)
+      : basePartnerWhatsapp;
+    const partnerChatbotCharges = isRecordPartnerDisabled
+      ? 0
+      : existing.partnerChatbotCharges !== undefined &&
+        Number(existing.partnerChatbotCharges) > 0
+      ? Number(existing.partnerChatbotCharges)
+      : basePartnerChatbot;
+    const partnerTotalPayment = isRecordPartnerDisabled
+      ? 0
+      : existing.partnerTotalPayment !== undefined &&
+        Number(existing.partnerTotalPayment) > 0
+      ? Number(existing.partnerTotalPayment)
+      : basePartnerTotal > 0
+      ? basePartnerTotal
+      : partnerSoftwareCharges + partnerWhatsappCharges + partnerChatbotCharges;
 
     return {
       ...existing,
@@ -527,16 +577,23 @@ export function getOrComputeMonthlyRecord(
       totalAmount,
       remainingDues,
       status,
-      // Carry forward partner fields from client if not explicitly set in record
-      partnerId: existing.partnerId ?? client.partnerId,
-      partnerName: existing.partnerName ?? client.partnerName,
-      partnerPaymentEnabled:
-        existing.partnerPaymentEnabled ?? client.partnerPaymentEnabled,
+      // Carry forward partner fields from client if not explicitly set or disabled
+      partnerId: isRecordPartnerDisabled
+        ? undefined
+        : existing.partnerId ?? client.partnerId,
+      partnerName: isRecordPartnerDisabled
+        ? undefined
+        : existing.partnerName ?? client.partnerName,
+      partnerPaymentEnabled: isRecordPartnerDisabled
+        ? false
+        : existing.partnerPaymentEnabled ?? client.partnerPaymentEnabled,
       partnerSoftwareCharges,
       partnerWhatsappCharges,
       partnerChatbotCharges,
       partnerTotalPayment,
-      partnerNote: existing.partnerNote ?? client.partnerNote,
+      partnerNote: isRecordPartnerDisabled
+        ? undefined
+        : existing.partnerNote ?? client.partnerNote,
       // Always ensure invoiceDate and dueDate align with the selected month
       invoiceDate: getIssueDateForMonth(month, existing.invoiceDate),
       dueDate: getDueDateForMonth(month, existing.dueDate),

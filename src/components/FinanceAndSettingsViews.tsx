@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Building2,
   Calendar,
   Check,
@@ -10,10 +11,12 @@ import {
   Edit3,
   Eye,
   FileText,
+  History,
   Plus,
   Printer,
   QrCode,
   Repeat,
+  RotateCcw,
   Search,
   Trash2,
   UploadCloud,
@@ -36,6 +39,7 @@ import {
   ActiveNavTab,
   ClientEntity,
   CompanyProfile,
+  DeletedHistoryItem,
   ExpenseCategory,
   ExpenseItem,
   InvoiceTheme,
@@ -91,6 +95,10 @@ interface FinanceAndSettingsViewsProps {
   onToggleClientEnabled: (clientId: string) => void;
   onDeleteClient: (clientId: string) => void;
   onUpdateCompany: (updated: CompanyProfile) => void;
+  deletedHistory?: DeletedHistoryItem[];
+  onRestoreDeletedItem?: (historyId: string) => void;
+  onClearDeletedItem?: (historyId: string) => void;
+  onRestoreOrphanPartner?: (partner: PartnerItem) => void;
 }
 
 const EXPENSE_CATEGORIES: ExpenseCategory[] = [
@@ -138,9 +146,153 @@ export const FinanceAndSettingsViews: React.FC<
   onToggleClientEnabled,
   onDeleteClient,
   onUpdateCompany,
+  deletedHistory = [],
+  onRestoreDeletedItem,
+  onClearDeletedItem,
+  onRestoreOrphanPartner,
 }) => {
   const currency = company.currency || 'Rs.';
   const activeAccounts = accounts.filter((a) => a.isActive !== false);
+
+  // Confirmation & Undo History Modal States
+  const [expenseToDelete, setExpenseToDelete] = useState<ExpenseItem | null>(null);
+  const [partnerToDelete, setPartnerToDelete] = useState<PartnerItem | null>(null);
+  const [partnerPaymentToClear, setPartnerPaymentToClear] = useState<{
+    partner: PartnerItem;
+    month: string;
+    amountPaid: number;
+    txCount: number;
+  } | null>(null);
+  const [qrToDeleteIndex, setQrToDeleteIndex] = useState<number | null>(null);
+  const [showUndoHistoryModal, setShowUndoHistoryModal] = useState(false);
+
+  const renderUndoHistoryModal = () => {
+    if (!showUndoHistoryModal) return null;
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[88vh] flex flex-col">
+          <div className="flex items-start justify-between pb-3 border-b border-slate-100 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <History className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Recently Deleted &amp; Undo History
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Restore deleted partners, cleared partner payments, or removed expenses in 1 click.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowUndoHistoryModal(false)}
+              className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+            {deletedHistory.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <CheckCircle2 className="w-9 h-9 text-emerald-500 mx-auto" />
+                <p className="text-sm font-semibold text-slate-800">
+                  No recently deleted items
+                </p>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  Any partner, partner payment record, expense, or client deleted from now on is saved here so you can undo mistakes anytime.
+                </p>
+              </div>
+            ) : (
+              deletedHistory.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                          item.type === 'partner' || item.type === 'partner_payment'
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                            : item.type === 'client_payment'
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : item.type === 'expense'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {item.type === 'partner'
+                          ? 'Partner'
+                          : item.type === 'partner_payment'
+                          ? 'Partner Payment'
+                          : item.type === 'client_payment'
+                          ? `${term.singular} Payment`
+                          : item.type === 'expense'
+                          ? 'Expense'
+                          : item.type === 'monthly_reset'
+                          ? 'Monthly Reset'
+                          : term.singular}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {item.title}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1">
+                      {item.subtitle}
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                      Deleted: {new Date(item.deletedAt).toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onRestoreDeletedItem && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRestoreDeletedItem(item.id);
+                          if (deletedHistory.length <= 1) {
+                            setShowUndoHistoryModal(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Undo / Restore</span>
+                      </button>
+                    )}
+                    {onClearDeletedItem && (
+                      <button
+                        type="button"
+                        onClick={() => onClearDeletedItem(item.id)}
+                        title="Dismiss from history"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex justify-end shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowUndoHistoryModal(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   // 9. Expense Form State — starts clean
   const [expDesc, setExpDesc] = useState('');
@@ -409,17 +561,31 @@ export const FinanceAndSettingsViews: React.FC<
               <strong>{selectedMonth}</strong>
             </p>
           </div>
-          <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white"
-          >
-            {AVAILABLE_MONTHS.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowUndoHistoryModal(true)}
+              className={`px-3 py-2 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 transition-colors ${
+                deletedHistory.length > 0
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Undo / Deleted ({deletedHistory.length})</span>
+            </button>
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white"
+            >
+              {AVAILABLE_MONTHS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -779,7 +945,7 @@ export const FinanceAndSettingsViews: React.FC<
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onDeleteExpense(exp.id)}
+                                onClick={() => setExpenseToDelete(exp)}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition-colors"
                                 title="Remove Expense"
                               >
@@ -968,6 +1134,58 @@ export const FinanceAndSettingsViews: React.FC<
             </div>
           </div>
         )}
+
+        {/* Delete Expense Confirmation Modal */}
+        {expenseToDelete && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Confirm Delete Expense
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Are you sure you want to delete{' '}
+                    <strong>{expenseToDelete.description}</strong> (
+                    <span className="font-mono font-semibold text-rose-600">
+                      {formatCurrency(expenseToDelete.amount, currency)}
+                    </span>
+                    )?
+                  </p>
+                  {expenseToDelete.category === 'Partner Payout' && (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2">
+                      Note: This is a Partner Payout expense. You can undo this later from &ldquo;Undo / Deleted&rdquo;.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setExpenseToDelete(null)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteExpense(expenseToDelete.id);
+                    setExpenseToDelete(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+                >
+                  Yes, Delete Expense
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {renderUndoHistoryModal()}
       </div>
     );
   }
@@ -1137,6 +1355,176 @@ export const FinanceAndSettingsViews: React.FC<
       ? modalPartnerSchools.reduce((sum, s) => sum + s.schoolRemaining, 0)
       : 0;
 
+    // Detect any missing/deleted partner references in existing school records or Partner Payout expenses
+    const recoverablePartnersMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        monthlyCut: number;
+        linkedSchoolNames: string[];
+        paidMonths: PartnerItem['paidMonths'];
+        reason: string;
+      }
+    >();
+
+    clients.forEach((c) => {
+      const recordsToScan = [
+        getOrComputeMonthlyRecord(c, selectedMonth),
+        ...Object.values(c.monthlyRecords || {}),
+      ];
+      let matchedPid = c.partnerId;
+      let matchedPname = (c.partnerName || '').trim();
+      let matchedCut = 0;
+      let hasPartnerFlag = Boolean(c.partnerPaymentEnabled);
+
+      for (const rec of recordsToScan) {
+        if (rec.partnerId && !matchedPid) matchedPid = rec.partnerId;
+        if (rec.partnerName?.trim() && !matchedPname) {
+          matchedPname = rec.partnerName.trim();
+        }
+        if (rec.partnerPaymentEnabled) hasPartnerFlag = true;
+        const sw = Number(rec.partnerSoftwareCharges ?? c.partnerSoftwareCharges ?? 0);
+        const wa = Number(rec.partnerWhatsappCharges ?? c.partnerWhatsappCharges ?? 0);
+        const cb = Number(rec.partnerChatbotCharges ?? c.partnerChatbotCharges ?? 0);
+        const tot = Number(rec.partnerTotalPayment ?? c.partnerTotalPayment ?? 0);
+        const recCut = tot > 0 ? tot : sw + wa + cb;
+        if (recCut > matchedCut) matchedCut = recCut;
+      }
+
+      if ((matchedPid || matchedPname) && (hasPartnerFlag || matchedCut > 0)) {
+        const exists = partners.some(
+          (p) =>
+            (matchedPid && p.id === matchedPid) ||
+            (matchedPname && p.name.trim().toLowerCase() === matchedPname.toLowerCase())
+        );
+        if (!exists) {
+          const key =
+            matchedPid ||
+            `recovered-${matchedPname.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+          const prev = recoverablePartnersMap.get(key);
+          const alreadyListedSchool = prev?.linkedSchoolNames.includes(c.name);
+          recoverablePartnersMap.set(key, {
+            id: key,
+            name: matchedPname || 'Recovered Partner',
+            monthlyCut: (prev?.monthlyCut || 0) + (alreadyListedSchool ? 0 : matchedCut),
+            linkedSchoolNames: alreadyListedSchool
+              ? prev!.linkedSchoolNames
+              : [...(prev?.linkedSchoolNames || []), c.name],
+            paidMonths: prev?.paidMonths || {},
+            reason: 'Found in School Partner Cuts',
+          });
+        }
+      }
+    });
+
+    expenses
+      .filter(
+        (e) =>
+          e.category === 'Partner Payout' ||
+          e.id.startsWith('exp-partner-') ||
+          Boolean(e.partnerId)
+      )
+      .forEach((e) => {
+        let pid = e.partnerId;
+        if (!pid && e.id.startsWith('exp-partner-') && e.month) {
+          const monthSuffix = `-${e.month.replace(/\s+/g, '-')}`;
+          if (e.id.endsWith(monthSuffix)) {
+            pid = e.id.slice('exp-partner-'.length, e.id.length - monthSuffix.length);
+          }
+        }
+        let pname = (e.partnerName || '').trim();
+        if (!pname && e.description) {
+          const descMatch = e.description.match(/—\s*([^(]+?)(?:\s*\(|$)/);
+          if (descMatch && descMatch[1]) {
+            pname = descMatch[1].trim();
+          }
+        }
+        if (!pid && !pname) return;
+
+        const existingPartner = partners.find(
+          (p) =>
+            (pid && p.id === pid) ||
+            (pname && p.name.trim().toLowerCase() === pname.toLowerCase())
+        );
+
+        if (!existingPartner) {
+          const key = pid || `recovered-${pname.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+          const prev = recoverablePartnersMap.get(key);
+          const nextPaidMonths = { ...(prev?.paidMonths || {}) };
+          const amt = Number(e.amountPaid ?? e.amount) || 0;
+          if (e.month && amt > 0) {
+            nextPaidMonths[e.month] = {
+              paid: true,
+              amountPaid: amt,
+              paidDate: e.date,
+              expenseId: e.id,
+              payments: [
+                {
+                  id: `rec-tx-${e.id}`,
+                  date: e.date,
+                  amount: amt,
+                  method: (e.paymentMethod as PaymentTransaction['method']) || 'Bank Transfer',
+                  billingMonth: e.month,
+                  paymentFromAccountId: e.paymentFromAccountId,
+                  paymentFromAccountName: e.paymentFromAccountName,
+                  note: e.description,
+                },
+              ],
+            };
+          }
+          recoverablePartnersMap.set(key, {
+            id: key,
+            name: pname || prev?.name || 'Recovered Partner',
+            monthlyCut: prev?.monthlyCut || amt,
+            linkedSchoolNames: prev?.linkedSchoolNames || [],
+            paidMonths: nextPaidMonths,
+            reason: prev
+              ? 'Found in School Cuts & Payout Expenses'
+              : 'Found in Partner Payout Expenses',
+          });
+        } else {
+          // Partner exists, check if paidMonths[e.month] was wiped while payout expense still exists
+          const monthRec = existingPartner.paidMonths?.[e.month];
+          const recordedAmt = Number(monthRec?.amountPaid || 0);
+          const expAmt = Number(e.amountPaid ?? e.amount) || 0;
+          if (e.month && expAmt > 0 && recordedAmt === 0 && !monthRec?.paid) {
+            const prev = recoverablePartnersMap.get(existingPartner.id);
+            const nextPaidMonths = {
+              ...(prev?.paidMonths || existingPartner.paidMonths || {}),
+              [e.month]: {
+                paid: true,
+                amountPaid: expAmt,
+                paidDate: e.date,
+                expenseId: e.id,
+                payments: [
+                  {
+                    id: `rec-tx-${e.id}`,
+                    date: e.date,
+                    amount: expAmt,
+                    method: (e.paymentMethod as PaymentTransaction['method']) || 'Bank Transfer',
+                    billingMonth: e.month,
+                    paymentFromAccountId: e.paymentFromAccountId,
+                    paymentFromAccountName: e.paymentFromAccountName,
+                    note: `Recovered from Expense Log (${e.description})`,
+                  },
+                ],
+              },
+            };
+            recoverablePartnersMap.set(existingPartner.id, {
+              id: existingPartner.id,
+              name: existingPartner.name,
+              monthlyCut: existingPartner.monthlyPayment || expAmt,
+              linkedSchoolNames: [],
+              paidMonths: nextPaidMonths,
+              reason: `Payout expense found for ${e.month} (${formatCurrency(expAmt, currency)})`,
+            });
+          }
+        }
+      });
+
+    const recoverablePartnersList = Array.from(recoverablePartnersMap.values());
+
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1147,18 +1535,91 @@ export const FinanceAndSettingsViews: React.FC<
               <strong>{selectedMonth}</strong>.
             </p>
           </div>
-          <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white shadow-xs focus:border-blue-600 focus:outline-none"
-          >
-            {AVAILABLE_MONTHS.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowUndoHistoryModal(true)}
+              className={`px-3 py-2 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 transition-colors ${
+                deletedHistory.length > 0
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Undo / Deleted ({deletedHistory.length})</span>
+            </button>
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white shadow-xs focus:border-blue-600 focus:outline-none"
+            >
+              {AVAILABLE_MONTHS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+
+        {/* Automatic Recovery Banner for Missing / Out-of-Sync Partner Records */}
+        {recoverablePartnersList.length > 0 && onRestoreOrphanPartner && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-4 h-4" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-sm font-bold text-amber-950">
+                  Recoverable Partner Details Found in Existing Records ({recoverablePartnersList.length})
+                </h3>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  We detected partner assignments or payout expenses in your workspace that are missing from the active Partners list. Click restore to recover them immediately:
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {recoverablePartnersList.map((rp) => (
+                <div
+                  key={rp.id}
+                  className="bg-white rounded-lg border border-amber-200 p-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">
+                      {rp.name}
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {rp.reason}
+                      {rp.linkedSchoolNames.length > 0 &&
+                        ` · ${rp.linkedSchoolNames.length} ${rp.linkedSchoolNames.length === 1 ? term.singular : term.plural}`}
+                    </div>
+                    {rp.monthlyCut > 0 && (
+                      <div className="text-[11px] font-mono font-semibold text-indigo-700 mt-0.5">
+                        Cut: {formatCurrency(rp.monthlyCut, currency)}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onRestoreOrphanPartner({
+                        id: rp.id,
+                        name: rp.name,
+                        phone: '',
+                        monthlyPayment: rp.monthlyCut,
+                        paidMonths: rp.paidMonths,
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restore</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Partner Revenue & Customer Remaining Summary Blocks */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1630,15 +2091,14 @@ export const FinanceAndSettingsViews: React.FC<
                         {(isFullyPaid || isPartiallyPaid) && (
                           <button
                             type="button"
-                            onClick={() => {
-                              if (onUpdatePartnerPayment) {
-                                onUpdatePartnerPayment(p.id, selectedMonth, 0, {
-                                  mode: 'set',
-                                });
-                              } else {
-                                onTogglePartnerPaid(p.id, selectedMonth);
-                              }
-                            }}
+                            onClick={() =>
+                              setPartnerPaymentToClear({
+                                partner: p,
+                                month: selectedMonth,
+                                amountPaid: partnerAmountPaid,
+                                txCount: monthRec?.payments?.length || (partnerAmountPaid > 0 ? 1 : 0),
+                              })
+                            }
                             className="px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1 bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-700 border border-slate-200"
                             title="Mark partner as Unpaid and remove from monthly expenses"
                           >
@@ -1648,7 +2108,7 @@ export const FinanceAndSettingsViews: React.FC<
 
                         <button
                           type="button"
-                          onClick={() => onDeletePartner(p.id)}
+                          onClick={() => setPartnerToDelete(p)}
                           className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition-colors"
                           title="Delete Partner"
                         >
@@ -2279,15 +2739,15 @@ export const FinanceAndSettingsViews: React.FC<
                         <button
                           type="button"
                           onClick={() => {
-                            if (onUpdatePartnerPayment) {
-                              onUpdatePartnerPayment(
-                                paymentPartnerModal.partner.id,
-                                selectedMonth,
-                                0,
-                                { mode: 'set' }
-                              );
-                            }
+                            const targetP = paymentPartnerModal.partner;
+                            const rec = targetP.paidMonths[selectedMonth];
                             setPaymentPartnerModal(null);
+                            setPartnerPaymentToClear({
+                              partner: targetP,
+                              month: selectedMonth,
+                              amountPaid: alreadyPaid,
+                              txCount: rec?.payments?.length || 1,
+                            });
                           }}
                           className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-[11px] transition-colors"
                         >
@@ -2317,6 +2777,130 @@ export const FinanceAndSettingsViews: React.FC<
             </div>
           </div>
         )}
+
+        {/* Confirmation Modal: Clear Partner Payment Details (Mark Unpaid) */}
+        {partnerPaymentToClear && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Confirm Clear Partner Payment Details?
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    You are about to mark{' '}
+                    <strong>{partnerPaymentToClear.partner.name}</strong> as{' '}
+                    <span className="text-rose-600 font-semibold">Unpaid</span> for{' '}
+                    <strong>{partnerPaymentToClear.month}</strong>.
+                  </p>
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-rose-50/70 border border-rose-200 text-[11px] text-rose-900 space-y-1">
+                    <div>
+                      • Cleared Paid Amount:{' '}
+                      <strong className="font-mono">
+                        {formatCurrency(partnerPaymentToClear.amountPaid, currency)}
+                      </strong>
+                    </div>
+                    <div>
+                      • Payment Installment Records Affected:{' '}
+                      <strong>{partnerPaymentToClear.txCount}</strong>
+                    </div>
+                    <div className="text-slate-600 pt-0.5">
+                      A snapshot will be saved in <strong>Undo / Deleted</strong> so you can restore it anytime.
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setPartnerPaymentToClear(null)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = partnerPaymentToClear;
+                    if (onUpdatePartnerPayment) {
+                      onUpdatePartnerPayment(target.partner.id, target.month, 0, {
+                        mode: 'set',
+                      });
+                    } else {
+                      onTogglePartnerPaid(target.partner.id, target.month);
+                    }
+                    setPartnerPaymentToClear(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+                >
+                  Yes, Mark Unpaid
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Confirmation Modal: Delete Partner */}
+        {partnerToDelete && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Confirm Delete Partner?
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Are you sure you want to delete partner{' '}
+                    <strong>{partnerToDelete.name}</strong> and remove their payout expense records?
+                  </p>
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700 space-y-1">
+                    <div>• Phone: {partnerToDelete.phone || 'Not set'}</div>
+                    <div>
+                      • Saved Paid Months:{' '}
+                      <strong>
+                        {
+                          Object.values(partnerToDelete.paidMonths || {}).filter(
+                            (m) => m && (m.paid || Number(m.amountPaid) > 0)
+                          ).length
+                        }
+                      </strong>
+                    </div>
+                    <div className="text-indigo-700 font-medium pt-0.5">
+                      Don&apos;t worry — a complete backup will be saved in &ldquo;Undo / Deleted&rdquo;.
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setPartnerToDelete(null)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeletePartner(partnerToDelete.id);
+                    setPartnerToDelete(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+                >
+                  Yes, Delete Partner
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {renderUndoHistoryModal()}
 
         {/* Detailed Partner & School Service Commission Modal ("See Details") */}
         {activeDetailPartner && (
@@ -3698,11 +4282,7 @@ export const FinanceAndSettingsViews: React.FC<
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setCompQrCodes((prev) =>
-                              prev.filter((_, i) => i !== idx)
-                            );
-                          }}
+                          onClick={() => setQrToDeleteIndex(idx)}
                           className="text-rose-600 hover:text-rose-700 text-xs font-medium flex items-center gap-1"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -3970,6 +4550,55 @@ export const FinanceAndSettingsViews: React.FC<
           </div>
         </div>
       </form>
+
+      {/* Delete Bank/Wallet QR Confirmation Modal */}
+      {qrToDeleteIndex !== null && compQrCodes[qrToDeleteIndex] && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-sm w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Delete Payment QR / Bank?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Are you sure you want to remove{' '}
+                  <strong>
+                    {compQrCodes[qrToDeleteIndex].bankName ||
+                      compQrCodes[qrToDeleteIndex].label ||
+                      'this bank QR'}
+                  </strong>
+                  ?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setQrToDeleteIndex(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetIdx = qrToDeleteIndex;
+                  setCompQrCodes((prev) =>
+                    prev.filter((_, i) => i !== targetIdx)
+                  );
+                  setQrToDeleteIndex(null);
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+              >
+                Yes, Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
