@@ -38,6 +38,7 @@ import {
   getPreviousMonthName,
   isClientInvoiceGenerated,
   isPaymentAfterDueDate,
+  syncPartnerWhatsappSplitForMonth,
 } from '../data/initialData';
 import {
   AccountItem,
@@ -54,6 +55,7 @@ import { downloadSchoolReportPdf } from '../utils/schoolReportPdf';
 import {
   buildEditableInvoiceFromClient,
   buildWhatsAppInvoiceShareData,
+  triggerDesktopPdfAndWhatsAppSync,
 } from '../utils/invoicePdf';
 
 interface ClientBillingViewsProps {
@@ -177,11 +179,16 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
   const [partnerId, setPartnerId] = useState<string>('');
   const [partnerSoftwareCharges, setPartnerSoftwareCharges] =
     useState<string>('');
-  const [partnerWhatsappCharges, setPartnerWhatsappCharges] =
+  const [partnerWhatsappPerMessageCharges, setPartnerWhatsappPerMessageCharges] =
+    useState<string>('0');
+  const [partnerWhatsappPerMonthCharges, setPartnerWhatsappPerMonthCharges] =
     useState<string>('');
   const [partnerChatbotCharges, setPartnerChatbotCharges] =
     useState<string>('');
   const [partnerNote, setPartnerNote] = useState<string>('');
+  const [partnerCutCapWarning, setPartnerCutCapWarning] = useState<string | null>(
+    null
+  );
 
   const [clientSavedBanner, setClientSavedBanner] = useState<string | null>(
     null
@@ -339,34 +346,60 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
       setWhatsappMonthlyCharges('');
     }
     setChatbotEnabled(c.chatbotEnabled);
-    setChatbotCharges(String(c.chatbotCharges));
+    setChatbotCharges(String(monthRec.chatbotCharges ?? c.chatbotCharges));
     // Load partner payment settings
     setPartnerPaymentEnabled(
       monthRec?.partnerPaymentEnabled ?? c.partnerPaymentEnabled ?? false
     );
     setPartnerId(monthRec?.partnerId ?? c.partnerId ?? '');
+    const swAmount = c.softwareEnabled
+      ? Math.max(0, Number(monthRec.softwareCharges ?? c.softwareCharges) || 0)
+      : 0;
+    const waAmount = c.whatsappEnabled
+      ? Math.max(0, Number(monthRec.whatsappCharges ?? c.whatsappCharges) || 0)
+      : 0;
+    const cbAmount = c.chatbotEnabled
+      ? Math.max(0, Number(monthRec.chatbotCharges ?? c.chatbotCharges) || 0)
+      : 0;
+    const rawPartnerSw =
+      monthRec?.partnerSoftwareCharges ?? c.partnerSoftwareCharges;
+    const rawPartnerWaMsg = monthRec?.partnerWhatsappPerMessageCharges;
+    const rawPartnerWaMonth =
+      monthRec?.partnerWhatsappPerMonthCharges ??
+      c.partnerWhatsappPerMonthCharges;
+    const rawPartnerCb =
+      monthRec?.partnerChatbotCharges ?? c.partnerChatbotCharges;
+
     setPartnerSoftwareCharges(
-      monthRec?.partnerSoftwareCharges !== undefined
-        ? String(monthRec.partnerSoftwareCharges)
-        : c.partnerSoftwareCharges !== undefined
-        ? String(c.partnerSoftwareCharges)
+      !c.softwareEnabled || swAmount <= 0
+        ? '0'
+        : rawPartnerSw !== undefined
+        ? String(Math.min(swAmount, Math.max(0, Number(rawPartnerSw) || 0)))
         : ''
     );
-    setPartnerWhatsappCharges(
-      monthRec?.partnerWhatsappCharges !== undefined
-        ? String(monthRec.partnerWhatsappCharges)
-        : c.partnerWhatsappCharges !== undefined
-        ? String(c.partnerWhatsappCharges)
+    setPartnerWhatsappPerMessageCharges(
+      !c.whatsappEnabled || billingType !== 'per_message' || waAmount <= 0
+        ? '0'
+        : rawPartnerWaMsg !== undefined
+        ? String(Math.min(waAmount, Math.max(0, Number(rawPartnerWaMsg) || 0)))
+        : '0'
+    );
+    setPartnerWhatsappPerMonthCharges(
+      !c.whatsappEnabled || billingType !== 'per_month' || waAmount <= 0
+        ? '0'
+        : rawPartnerWaMonth !== undefined
+        ? String(Math.min(waAmount, Math.max(0, Number(rawPartnerWaMonth) || 0)))
         : ''
     );
     setPartnerChatbotCharges(
-      monthRec?.partnerChatbotCharges !== undefined
-        ? String(monthRec.partnerChatbotCharges)
-        : c.partnerChatbotCharges !== undefined
-        ? String(c.partnerChatbotCharges)
+      !c.chatbotEnabled || cbAmount <= 0
+        ? '0'
+        : rawPartnerCb !== undefined
+        ? String(Math.min(cbAmount, Math.max(0, Number(rawPartnerCb) || 0)))
         : ''
     );
     setPartnerNote(monthRec?.partnerNote ?? c.partnerNote ?? '');
+    setPartnerCutCapWarning(null);
     setActiveTab('add-client');
   };
 
@@ -375,6 +408,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
     setClientName('');
     setClientAddress('');
     setClientPhone('');
+    setClientOwnerName('');
     setSoftwareEnabled(true);
     setSoftwareCharges('');
     setWhatsappEnabled(true);
@@ -387,9 +421,11 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
     setPartnerPaymentEnabled(false);
     setPartnerId('');
     setPartnerSoftwareCharges('');
-    setPartnerWhatsappCharges('');
+    setPartnerWhatsappPerMessageCharges('0');
+    setPartnerWhatsappPerMonthCharges('');
     setPartnerChatbotCharges('');
     setPartnerNote('');
+    setPartnerCutCapWarning(null);
   };
 
   const openPaymentModalForClient = (client: ClientEntity) => {
@@ -467,17 +503,147 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
   const calculatedClientTotal =
     numSoftware + calculatedWhatsappTotal + numChatbot;
 
-  const numPartnerSoftware = partnerPaymentEnabled
-    ? Number(partnerSoftwareCharges) || 0
+  const softwareProvided = softwareEnabled;
+  const softwareCap = softwareProvided ? Math.max(0, numSoftware) : 0;
+  const whatsappPerMsgProvided =
+    whatsappEnabled && whatsappBillingType === 'per_message';
+  const perMessageWhatsappTotal = whatsappPerMsgProvided
+    ? Math.max(0, calculatedWhatsappTotal)
     : 0;
-  const numPartnerWhatsapp = partnerPaymentEnabled
-    ? Number(partnerWhatsappCharges) || 0
+  const whatsappPerMonthProvided =
+    whatsappEnabled && whatsappBillingType === 'per_month';
+  const perMonthWhatsappTotal = whatsappPerMonthProvided
+    ? Math.max(0, calculatedWhatsappTotal)
     : 0;
-  const numPartnerChatbot = partnerPaymentEnabled
-    ? Number(partnerChatbotCharges) || 0
-    : 0;
+  const chatbotProvided = chatbotEnabled;
+  const chatbotCap = chatbotProvided ? Math.max(0, numChatbot) : 0;
+
+  useEffect(() => {
+    if (!softwareProvided || softwareCap <= 0) {
+      if (partnerSoftwareCharges !== '' && partnerSoftwareCharges !== '0') {
+        setPartnerSoftwareCharges('0');
+      }
+    } else {
+      const curr = Number(partnerSoftwareCharges);
+      if (!Number.isNaN(curr) && curr > softwareCap) {
+        setPartnerSoftwareCharges(String(softwareCap));
+      }
+    }
+  }, [softwareProvided, softwareCap, partnerSoftwareCharges]);
+
+  useEffect(() => {
+    if (!whatsappPerMsgProvided || perMessageWhatsappTotal <= 0) {
+      if (partnerWhatsappPerMessageCharges !== '0') {
+        setPartnerWhatsappPerMessageCharges('0');
+      }
+    } else {
+      const curr = Number(partnerWhatsappPerMessageCharges);
+      if (!Number.isNaN(curr) && curr > perMessageWhatsappTotal) {
+        setPartnerWhatsappPerMessageCharges(String(perMessageWhatsappTotal));
+      }
+    }
+  }, [
+    whatsappPerMsgProvided,
+    perMessageWhatsappTotal,
+    partnerWhatsappPerMessageCharges,
+  ]);
+
+  useEffect(() => {
+    if (!whatsappPerMonthProvided || perMonthWhatsappTotal <= 0) {
+      if (
+        partnerWhatsappPerMonthCharges !== '' &&
+        partnerWhatsappPerMonthCharges !== '0'
+      ) {
+        setPartnerWhatsappPerMonthCharges('0');
+      }
+    } else {
+      const curr = Number(partnerWhatsappPerMonthCharges);
+      if (!Number.isNaN(curr) && curr > perMonthWhatsappTotal) {
+        setPartnerWhatsappPerMonthCharges(String(perMonthWhatsappTotal));
+      }
+    }
+  }, [
+    whatsappPerMonthProvided,
+    perMonthWhatsappTotal,
+    partnerWhatsappPerMonthCharges,
+  ]);
+
+  useEffect(() => {
+    if (!chatbotProvided || chatbotCap <= 0) {
+      if (partnerChatbotCharges !== '' && partnerChatbotCharges !== '0') {
+        setPartnerChatbotCharges('0');
+      }
+    } else {
+      const curr = Number(partnerChatbotCharges);
+      if (!Number.isNaN(curr) && curr > chatbotCap) {
+        setPartnerChatbotCharges(String(chatbotCap));
+      }
+    }
+  }, [chatbotProvided, chatbotCap, partnerChatbotCharges]);
+
+  const handleCappedPartnerCutChange = (
+    rawVal: string,
+    cap: number,
+    serviceLabel: string,
+    setter: (val: string) => void
+  ) => {
+    if (rawVal === '') {
+      setter('');
+      setPartnerCutCapWarning(null);
+      return;
+    }
+    const parsed = Number(rawVal);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      setter('0');
+      setPartnerCutCapWarning(null);
+      return;
+    }
+    if (parsed > cap) {
+      setter(String(cap));
+      setPartnerCutCapWarning(
+        `${serviceLabel} partner cut cannot exceed ${formatCurrency(
+          cap,
+          currency
+        )}. Capped at ${formatCurrency(cap, currency)}.`
+      );
+      return;
+    }
+    setter(rawVal);
+    setPartnerCutCapWarning(null);
+  };
+
+  const numPartnerSoftware =
+    partnerPaymentEnabled && softwareProvided && softwareCap > 0
+      ? Math.min(softwareCap, Math.max(0, Number(partnerSoftwareCharges) || 0))
+      : 0;
+  const numPartnerWhatsappPerMessage =
+    partnerPaymentEnabled &&
+    whatsappPerMsgProvided &&
+    perMessageWhatsappTotal > 0
+      ? Math.min(
+          perMessageWhatsappTotal,
+          Math.max(0, Number(partnerWhatsappPerMessageCharges) || 0)
+        )
+      : 0;
+  const numPartnerWhatsappPerMonth =
+    partnerPaymentEnabled &&
+    whatsappPerMonthProvided &&
+    perMonthWhatsappTotal > 0
+      ? Math.min(
+          perMonthWhatsappTotal,
+          Math.max(0, Number(partnerWhatsappPerMonthCharges) || 0)
+        )
+      : 0;
+  const numPartnerWhatsapp =
+    numPartnerWhatsappPerMessage + numPartnerWhatsappPerMonth;
+  const numPartnerChatbot =
+    partnerPaymentEnabled && chatbotProvided && chatbotCap > 0
+      ? Math.min(chatbotCap, Math.max(0, Number(partnerChatbotCharges) || 0))
+      : 0;
   const calculatedPartnerTotal =
     numPartnerSoftware + numPartnerWhatsapp + numPartnerChatbot;
+  const recurringBaselinePartnerTotal =
+    numPartnerSoftware + numPartnerWhatsappPerMonth + numPartnerChatbot;
   const selectedPartnerObj = partners.find((p) => p.id === partnerId);
 
   const handleClientFormSubmit = (e: React.FormEvent) => {
@@ -492,7 +658,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
     const totalWithPrev = calculatedClientTotal + prevDues;
     const remDues = Math.max(0, totalWithPrev - paidAlready);
 
-    const updatedRecord = {
+    const updatedRecord: MonthlyLedgerRecord = {
       month: selectedMonth,
       softwareCharges: numSoftware,
       whatsappBillingType,
@@ -529,43 +695,96 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
           : undefined,
       partnerPaymentEnabled: partnerPaymentEnabled && Boolean(partnerId),
       partnerSoftwareCharges: numPartnerSoftware,
+      partnerWhatsappPerMessageCharges: numPartnerWhatsappPerMessage,
+      partnerWhatsappPerMonthCharges: numPartnerWhatsappPerMonth,
       partnerWhatsappCharges: numPartnerWhatsapp,
       partnerChatbotCharges: numPartnerChatbot,
       partnerTotalPayment: calculatedPartnerTotal,
       partnerNote: partnerNote.trim() || undefined,
     };
 
-      // Keep fee structure descriptions and charges consistent across all monthly records for this school
+      // Propagate recurring charges (software, chatbot, per-month WhatsApp, and recurring partner cuts) to other unpaid/ungenerated months,
+      // while NEVER overwriting per-message WhatsApp message counts or forcing per-message partner cut on other months (start-of-month stays 0).
       const updatedMonthlyRecords: Record<string, MonthlyLedgerRecord> = {
         ...(existingClient?.monthlyRecords || {}),
       };
       Object.keys(updatedMonthlyRecords).forEach((m) => {
+        if (m === selectedMonth) return;
         const rec = updatedMonthlyRecords[m];
         if (rec && rec.amountPaid === 0 && !rec.invoiceGenerated) {
-          const curTotal = numSoftware + calculatedWhatsappTotal + numChatbot;
+          const isWaActive = whatsappEnabled;
+          const isPerMonthMode =
+            isWaActive && whatsappBillingType === 'per_month';
+          const monthWaMsgs =
+            !isWaActive || isPerMonthMode
+              ? 0
+              : Number(rec.whatsappMessages) || 0;
+          const monthWaRate = !isWaActive || isPerMonthMode ? 0 : numRate;
+          const monthWaCharges = !isWaActive
+            ? 0
+            : isPerMonthMode
+            ? calculatedWhatsappTotal
+            : Math.round(monthWaRate * monthWaMsgs);
+          const monthPartnerSw =
+            partnerPaymentEnabled && softwareEnabled && numSoftware > 0
+              ? Math.min(numSoftware, numPartnerSoftware)
+              : 0;
+          const monthPartnerWaMsg =
+            partnerPaymentEnabled &&
+            isWaActive &&
+            !isPerMonthMode &&
+            monthWaCharges > 0
+              ? Math.min(
+                  monthWaCharges,
+                  Math.max(0, Number(rec.partnerWhatsappPerMessageCharges) || 0)
+                )
+              : 0;
+          const monthPartnerWaMonth =
+            partnerPaymentEnabled && isPerMonthMode && monthWaCharges > 0
+              ? Math.min(monthWaCharges, numPartnerWhatsappPerMonth)
+              : 0;
+          const monthPartnerWaTotal =
+            monthPartnerWaMsg + monthPartnerWaMonth;
+          const monthPartnerCb =
+            partnerPaymentEnabled && chatbotEnabled && numChatbot > 0
+              ? Math.min(numChatbot, numPartnerChatbot)
+              : 0;
+          const monthPartnerTotal =
+            monthPartnerSw + monthPartnerWaTotal + monthPartnerCb;
+
+          const curTotal = numSoftware + monthWaCharges + numChatbot;
           const tot = curTotal + rec.previousDues;
           updatedMonthlyRecords[m] = {
             ...rec,
             softwareCharges: numSoftware,
             whatsappBillingType,
-            whatsappRate: whatsappBillingType === 'per_month' ? 0 : numRate,
-            whatsappMessages: whatsappBillingType === 'per_month' ? 0 : numMessages,
-            whatsappCharges: calculatedWhatsappTotal,
+            whatsappRate: monthWaRate,
+            whatsappMessages: monthWaMsgs,
+            whatsappCharges: monthWaCharges,
             chatbotCharges: numChatbot,
             currentMonthTotal: curTotal,
             totalAmount: tot,
             remainingDues: Math.max(0, tot - rec.amountPaid),
             status: tot === 0 ? 'Paid' : 'Unpaid',
-            partnerSoftwareCharges: numPartnerSoftware,
-            partnerWhatsappCharges: numPartnerWhatsapp,
-            partnerChatbotCharges: numPartnerChatbot,
-            partnerTotalPayment: calculatedPartnerTotal,
+            partnerId: partnerPaymentEnabled && partnerId ? partnerId : undefined,
+            partnerName:
+              partnerPaymentEnabled && selectedPartnerObj
+                ? selectedPartnerObj.name
+                : undefined,
+            partnerPaymentEnabled: partnerPaymentEnabled && Boolean(partnerId),
+            partnerSoftwareCharges: monthPartnerSw,
+            partnerWhatsappPerMessageCharges: monthPartnerWaMsg,
+            partnerWhatsappPerMonthCharges: monthPartnerWaMonth,
+            partnerWhatsappCharges: monthPartnerWaTotal,
+            partnerChatbotCharges: monthPartnerCb,
+            partnerTotalPayment: monthPartnerTotal,
             partnerNote: partnerNote.trim() || undefined,
           };
         }
       });
       updatedMonthlyRecords[selectedMonth] = updatedRecord;
 
+      const isPerMonthBaseline = whatsappBillingType === 'per_month';
       const newClient: ClientEntity = {
         id,
         name: clientName.trim(),
@@ -583,9 +802,10 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
         softwareCharges: numSoftware,
         whatsappEnabled,
         whatsappBillingType,
-        whatsappRate: whatsappBillingType === 'per_month' ? 0 : numRate,
-        whatsappMessages: whatsappBillingType === 'per_month' ? 0 : numMessages,
-        whatsappCharges: calculatedWhatsappTotal,
+        whatsappRate: isPerMonthBaseline ? 0 : numRate,
+        // Per-message message count and charges reset to 0 at every start of month
+        whatsappMessages: 0,
+        whatsappCharges: isPerMonthBaseline ? calculatedWhatsappTotal : 0,
         chatbotEnabled,
         chatbotCharges: numChatbot,
         partnerId: partnerPaymentEnabled && partnerId ? partnerId : undefined,
@@ -595,9 +815,11 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
             : undefined,
         partnerPaymentEnabled: partnerPaymentEnabled && Boolean(partnerId),
         partnerSoftwareCharges: numPartnerSoftware,
-        partnerWhatsappCharges: numPartnerWhatsapp,
+        partnerWhatsappPerMessageCharges: 0,
+        partnerWhatsappPerMonthCharges: numPartnerWhatsappPerMonth,
+        partnerWhatsappCharges: numPartnerWhatsappPerMonth,
         partnerChatbotCharges: numPartnerChatbot,
-        partnerTotalPayment: calculatedPartnerTotal,
+        partnerTotalPayment: recurringBaselinePartnerTotal,
         partnerNote: partnerNote.trim() || undefined,
         monthlyRecords: updatedMonthlyRecords,
       };
@@ -1375,64 +1597,224 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {!softwareProvided && !whatsappEnabled && !chatbotProvided && (
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                        No services are currently provided to this {term.singular.toLowerCase()}. Enable at least one service above (Software, WhatsApp, or Chatbot) to assign a partner cut.
+                      </div>
+                    )}
+
+                    {partnerCutCapWarning && (
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                        {partnerCutCapWarning}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                       {/* Partner Software Charges */}
-                      <div className="bg-white/80 p-2.5 rounded-lg border border-indigo-100">
+                      <div
+                        className={`p-2.5 rounded-lg border ${
+                          !softwareProvided || softwareCap <= 0
+                            ? 'bg-slate-50/80 border-slate-200 opacity-75'
+                            : 'bg-white/80 border-indigo-100'
+                        }`}
+                      >
                         <label className="block text-[11px] font-medium text-slate-700 mb-1">
                           Software Cut ({currency})
                         </label>
                         <input
                           type="number"
                           min={0}
-                          value={partnerSoftwareCharges}
-                          onChange={(e) =>
-                            setPartnerSoftwareCharges(e.target.value)
+                          max={softwareCap}
+                          disabled={!softwareProvided || softwareCap <= 0}
+                          value={
+                            !softwareProvided || softwareCap <= 0
+                              ? '0'
+                              : partnerSoftwareCharges
                           }
-                          placeholder="e.g. 5000"
-                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none"
+                          onChange={(e) =>
+                            handleCappedPartnerCutChange(
+                              e.target.value,
+                              softwareCap,
+                              'Software',
+                              setPartnerSoftwareCharges
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                         />
-                        <div className="text-[10px] text-slate-400 mt-1 truncate">
-                          School pays: {formatCurrency(numSoftware, currency)}
+                        <div className="text-[10px] text-slate-500 mt-1 leading-tight">
+                          {!softwareProvided ? (
+                            <span className="text-slate-400 font-medium">
+                              Not available (Software not provided)
+                            </span>
+                          ) : softwareCap <= 0 ? (
+                            <span className="text-amber-700 font-medium">
+                              Enter software charges above first
+                            </span>
+                          ) : (
+                            <span>
+                              Max allowed: {formatCurrency(softwareCap, currency)}
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      {/* Partner WhatsApp Charges */}
-                      <div className="bg-white/80 p-2.5 rounded-lg border border-indigo-100">
+                      {/* Partner WhatsApp Per-Message Charges */}
+                      <div
+                        className={`p-2.5 rounded-lg border ${
+                          !whatsappPerMsgProvided || perMessageWhatsappTotal <= 0
+                            ? 'bg-slate-50/80 border-slate-200 opacity-75'
+                            : 'bg-white/80 border-indigo-100'
+                        }`}
+                      >
                         <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                          WhatsApp Cut ({currency})
+                          WhatsApp Cut (Per Messages) ({currency})
                         </label>
                         <input
                           type="number"
                           min={0}
-                          value={partnerWhatsappCharges}
-                          onChange={(e) =>
-                            setPartnerWhatsappCharges(e.target.value)
+                          max={perMessageWhatsappTotal}
+                          disabled={
+                            !whatsappPerMsgProvided || perMessageWhatsappTotal <= 0
                           }
-                          placeholder="e.g. 2000"
-                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none"
+                          value={
+                            !whatsappPerMsgProvided || perMessageWhatsappTotal <= 0
+                              ? '0'
+                              : partnerWhatsappPerMessageCharges
+                          }
+                          onChange={(e) =>
+                            handleCappedPartnerCutChange(
+                              e.target.value,
+                              perMessageWhatsappTotal,
+                              'WhatsApp (Per Messages)',
+                              setPartnerWhatsappPerMessageCharges
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                         />
-                        <div className="text-[10px] text-slate-400 mt-1 truncate">
-                          School pays: {formatCurrency(calculatedWhatsappTotal, currency)}
+                        <div className="text-[10px] text-slate-500 mt-1 leading-tight">
+                          {!whatsappEnabled ? (
+                            <span className="text-slate-400 font-medium">
+                              Not available (WhatsApp not provided)
+                            </span>
+                          ) : whatsappBillingType !== 'per_message' ? (
+                            <span className="text-slate-400 font-medium">
+                              Not available (Per-Month mode active)
+                            </span>
+                          ) : perMessageWhatsappTotal <= 0 ? (
+                            <span className="text-amber-700 font-medium">
+                              Auto = 0 (Per-message charges = 0)
+                            </span>
+                          ) : (
+                            <span>
+                              Max: {formatCurrency(perMessageWhatsappTotal, currency)} · Resets to 0 monthly
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Partner WhatsApp Per-Month Charges */}
+                      <div
+                        className={`p-2.5 rounded-lg border ${
+                          !whatsappPerMonthProvided || perMonthWhatsappTotal <= 0
+                            ? 'bg-slate-50/80 border-slate-200 opacity-75'
+                            : 'bg-white/80 border-indigo-100'
+                        }`}
+                      >
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          WhatsApp Cut (Per Month) ({currency})
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={perMonthWhatsappTotal}
+                          disabled={
+                            !whatsappPerMonthProvided || perMonthWhatsappTotal <= 0
+                          }
+                          value={
+                            !whatsappPerMonthProvided || perMonthWhatsappTotal <= 0
+                              ? '0'
+                              : partnerWhatsappPerMonthCharges
+                          }
+                          onChange={(e) =>
+                            handleCappedPartnerCutChange(
+                              e.target.value,
+                              perMonthWhatsappTotal,
+                              'WhatsApp (Per Month)',
+                              setPartnerWhatsappPerMonthCharges
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                        />
+                        <div className="text-[10px] text-slate-500 mt-1 leading-tight">
+                          {!whatsappEnabled ? (
+                            <span className="text-slate-400 font-medium">
+                              Not available (WhatsApp not provided)
+                            </span>
+                          ) : whatsappBillingType !== 'per_month' ? (
+                            <span className="text-slate-400 font-medium">
+                              Not available (Per-Messages mode active)
+                            </span>
+                          ) : perMonthWhatsappTotal <= 0 ? (
+                            <span className="text-amber-700 font-medium">
+                              Enter monthly WhatsApp charges above first
+                            </span>
+                          ) : (
+                            <span>
+                              Max: {formatCurrency(perMonthWhatsappTotal, currency)} · Recurring
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       {/* Partner Chatbot Charges */}
-                      <div className="bg-white/80 p-2.5 rounded-lg border border-indigo-100">
+                      <div
+                        className={`p-2.5 rounded-lg border ${
+                          !chatbotProvided || chatbotCap <= 0
+                            ? 'bg-slate-50/80 border-slate-200 opacity-75'
+                            : 'bg-white/80 border-indigo-100'
+                        }`}
+                      >
                         <label className="block text-[11px] font-medium text-slate-700 mb-1">
                           Chatbot Cut ({currency})
                         </label>
                         <input
                           type="number"
                           min={0}
-                          value={partnerChatbotCharges}
-                          onChange={(e) =>
-                            setPartnerChatbotCharges(e.target.value)
+                          max={chatbotCap}
+                          disabled={!chatbotProvided || chatbotCap <= 0}
+                          value={
+                            !chatbotProvided || chatbotCap <= 0
+                              ? '0'
+                              : partnerChatbotCharges
                           }
-                          placeholder="e.g. 1000"
-                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none"
+                          onChange={(e) =>
+                            handleCappedPartnerCutChange(
+                              e.target.value,
+                              chatbotCap,
+                              'Chatbot',
+                              setPartnerChatbotCharges
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border border-slate-200 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                         />
-                        <div className="text-[10px] text-slate-400 mt-1 truncate">
-                          School pays: {formatCurrency(numChatbot, currency)}
+                        <div className="text-[10px] text-slate-500 mt-1 leading-tight">
+                          {!chatbotProvided ? (
+                            <span className="text-slate-400 font-medium">
+                              Not available (Chatbot not provided)
+                            </span>
+                          ) : chatbotCap <= 0 ? (
+                            <span className="text-amber-700 font-medium">
+                              Enter chatbot charges above first
+                            </span>
+                          ) : (
+                            <span>
+                              Max allowed: {formatCurrency(chatbotCap, currency)}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1528,14 +1910,13 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
               {[...clients]
                 .sort((a, b) => a.name.localeCompare(b.name))
                 .map((c) => {
-                const monthlyTotal =
-                  (c.softwareEnabled ? c.softwareCharges : 0) +
-                  (c.whatsappEnabled
-                    ? Math.round(c.whatsappRate * c.whatsappMessages)
-                    : 0) +
-                  (c.chatbotEnabled ? c.chatbotCharges : 0);
+                const monthRec = getOrComputeMonthlyRecord(c, selectedMonth);
+                const monthlyTotal = monthRec.currentMonthTotal;
                 const partnerAssigned =
-                  c.partnerPaymentEnabled && (c.partnerName || c.partnerId);
+                  (monthRec.partnerPaymentEnabled ?? c.partnerPaymentEnabled) &&
+                  (monthRec.partnerName || c.partnerName || monthRec.partnerId || c.partnerId);
+                const partnerCutDisplay =
+                  monthRec.partnerTotalPayment ?? c.partnerTotalPayment ?? 0;
                 return (
                   <div
                     key={c.id}
@@ -1548,15 +1929,17 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
                             <Users className="w-2.5 h-2.5" />
                             <span>
-                              {c.partnerName || 'Partner'}:{' '}
-                              {formatCurrency(c.partnerTotalPayment || 0, currency)}
+                              {monthRec.partnerName || c.partnerName || 'Partner'}:{' '}
+                              {formatCurrency(partnerCutDisplay, currency)}
                             </span>
                           </span>
                         )}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        WhatsApp: {c.whatsappRate} ×{' '}
-                        {c.whatsappMessages.toLocaleString()} ·{' '}
+                        {monthRec.whatsappBillingType === 'per_month'
+                          ? `WhatsApp: ${formatCurrency(monthRec.whatsappCharges, currency)}/mo`
+                          : `WhatsApp: ${monthRec.whatsappRate} × ${monthRec.whatsappMessages.toLocaleString()}`}{' '}
+                        ·{' '}
                         <span className="font-mono font-semibold text-slate-700">
                           {formatCurrency(monthlyTotal, currency)}/mo
                         </span>
@@ -2573,24 +2956,34 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
 
               {/* Partner Payout Info if enabled */}
               {(activeModalRecord.partnerPaymentEnabled ||
-                paymentModalClient.partnerPaymentEnabled) && (
-                <div className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs space-y-1">
-                  <div className="flex items-center justify-between font-semibold text-indigo-950">
-                    <span className="flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>Partner: {activeModalRecord.partnerName || paymentModalClient.partnerName || 'Assigned Partner'}</span>
-                    </span>
-                    <span className="font-mono text-indigo-700">
-                      Payout: {(activeModalRecord.partnerTotalPayment ?? paymentModalClient.partnerTotalPayment ?? 0) === 0 ? `${currency} 0` : formatCurrency(activeModalRecord.partnerTotalPayment ?? paymentModalClient.partnerTotalPayment ?? 0, currency)}
-                    </span>
+                paymentModalClient.partnerPaymentEnabled) && (() => {
+                const liveSplit = syncPartnerWhatsappSplitForMonth(
+                  activeModalRecord,
+                  paymentModalClient,
+                  isModalPerMonth ? 'per_month' : 'per_message',
+                  modalWhatsappTotal,
+                  modalSoftwareCharges,
+                  modalChatbotCharges
+                );
+                return (
+                  <div className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-semibold text-indigo-950">
+                      <span className="flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>Partner: {activeModalRecord.partnerName || paymentModalClient.partnerName || 'Assigned Partner'}</span>
+                      </span>
+                      <span className="font-mono text-indigo-700">
+                        Payout: {liveSplit.partnerTotalPayment === 0 ? `${currency} 0` : formatCurrency(liveSplit.partnerTotalPayment, currency)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 flex items-center justify-between">
+                      <span>
+                        Breakdown: Software ({formatCurrency(liveSplit.partnerSoftwareCharges, currency)}) · WA Per-Msg ({formatCurrency(liveSplit.partnerWhatsappPerMessageCharges, currency)}) · WA Per-Mo ({formatCurrency(liveSplit.partnerWhatsappPerMonthCharges, currency)}) · Chatbot ({formatCurrency(liveSplit.partnerChatbotCharges, currency)})
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 flex items-center justify-between">
-                    <span>
-                      Service Breakdown: Software ({formatCurrency(activeModalRecord.partnerSoftwareCharges ?? paymentModalClient.partnerSoftwareCharges ?? 0, currency)}) · WhatsApp ({formatCurrency(activeModalRecord.partnerWhatsappCharges ?? paymentModalClient.partnerWhatsappCharges ?? 0, currency)}) · Chatbot ({formatCurrency(activeModalRecord.partnerChatbotCharges ?? paymentModalClient.partnerChatbotCharges ?? 0, currency)})
-                    </span>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div className="space-y-2 text-xs border-t border-b border-slate-100 py-3">
                 <div className="flex items-center justify-between">
@@ -3720,42 +4113,22 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
       : clients;
   const batchTotalAmount = batchActiveClients.reduce((sum, c) => {
     const rec = getOrComputeMonthlyRecord(c, selectedMonth);
-    const sw = c.softwareEnabled
-      ? Number(c.softwareCharges) || 0
-      : Number(rec.softwareCharges) || 0;
-    const isPerMonth =
-      c.whatsappBillingType === 'per_month' ||
-      rec.whatsappBillingType === 'per_month';
-    const wr = c.whatsappEnabled
-      ? Number(c.whatsappRate) || 0
-      : Number(rec.whatsappRate) || 0;
-    const wm = c.whatsappEnabled
-      ? Number(c.whatsappMessages) || 0
-      : Number(rec.whatsappMessages) || 0;
-    const wc = c.whatsappEnabled
-      ? isPerMonth
-        ? Number(c.whatsappCharges) || 0
-        : Math.round(wr * wm)
-      : Number(rec.whatsappCharges) || 0;
-    const cb = c.chatbotEnabled
-      ? Number(c.chatbotCharges) || 0
-      : Number(rec.chatbotCharges) || 0;
+    const sw = Number(rec.softwareCharges) || 0;
+    const wc = Number(rec.whatsappCharges) || 0;
+    const cb = Number(rec.chatbotCharges) || 0;
     return sum + sw + wc + cb + rec.previousDues;
   }, 0);
   const batchTotalSoftware = batchActiveClients.reduce((sum, c) => {
-    return sum + (c.softwareEnabled ? Number(c.softwareCharges) || 0 : 0);
+    const rec = getOrComputeMonthlyRecord(c, selectedMonth);
+    return sum + (Number(rec.softwareCharges) || 0);
   }, 0);
   const batchTotalChatbot = batchActiveClients.reduce((sum, c) => {
-    return sum + (c.chatbotEnabled ? Number(c.chatbotCharges) || 0 : 0);
+    const rec = getOrComputeMonthlyRecord(c, selectedMonth);
+    return sum + (Number(rec.chatbotCharges) || 0);
   }, 0);
   const batchTotalWhatsapp = batchActiveClients.reduce((sum, c) => {
-    if (!c.whatsappEnabled) return sum;
-    if (c.whatsappBillingType === 'per_month') {
-      return sum + (Number(c.whatsappCharges) || 0);
-    }
-    const wr = Number(c.whatsappRate) || 0;
-    const wm = Number(c.whatsappMessages) || 0;
-    return sum + Math.round(wr * wm);
+    const rec = getOrComputeMonthlyRecord(c, selectedMonth);
+    return sum + (Number(rec.whatsappCharges) || 0);
   }, 0);
 
   const handleExecuteBatchGeneration = async () => {
@@ -4919,11 +5292,7 @@ export const ClientBillingViews: React.FC<ClientBillingViewsProps> = ({
               client,
               selectedMonth
             );
-            const { whatsappUrl } = buildWhatsAppInvoiceShareData(
-              docData,
-              currency
-            );
-            window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+            triggerDesktopPdfAndWhatsAppSync(docData, currency);
             nextSent[client.id] = true;
           });
           setBulkWhatsAppSentMap(nextSent);

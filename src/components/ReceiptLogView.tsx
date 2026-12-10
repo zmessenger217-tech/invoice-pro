@@ -64,6 +64,7 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
     filename: string;
     whatsappUrl: string;
     messageText: string;
+    pdfUrl: string;
   } | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [receiptToDelete, setReceiptToDelete] =
@@ -123,6 +124,7 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
       filename: res.filename,
       whatsappUrl: res.whatsappUrl,
       messageText: res.messageText,
+      pdfUrl: res.pdfUrl,
     });
   };
 
@@ -455,6 +457,19 @@ export const ReceiptLogView: React.FC<ReceiptLogViewProps> = ({
                   {shareModalData.filename}
                 </span>
               </div>
+              {shareModalData.pdfUrl && (
+                <div className="flex items-center justify-between gap-2 text-slate-600 pt-1 border-t border-slate-200/70">
+                  <span className="shrink-0">Direct PDF Link:</span>
+                  <a
+                    href={shareModalData.pdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-[11px] text-blue-600 hover:underline truncate"
+                  >
+                    {shareModalData.pdfUrl}
+                  </a>
+                </div>
+              )}
             </div>
 
             <div>

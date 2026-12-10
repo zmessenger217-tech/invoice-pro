@@ -333,6 +333,118 @@ function findEarliestSavedMonthSerial(client: ClientEntity): number | null {
   return minSerial;
 }
 
+export function syncPartnerWhatsappSplitForMonth(
+  rec: Partial<MonthlyLedgerRecord> | undefined,
+  client: ClientEntity,
+  billingType: 'per_message' | 'per_month',
+  whatsappCharges: number,
+  softwareCharges?: number,
+  chatbotCharges?: number
+): {
+  partnerSoftwareCharges: number;
+  partnerWhatsappPerMessageCharges: number;
+  partnerWhatsappPerMonthCharges: number;
+  partnerWhatsappCharges: number;
+  partnerChatbotCharges: number;
+  partnerTotalPayment: number;
+} {
+  const isDisabled =
+    rec?.partnerPaymentEnabled === false ||
+    (rec?.partnerPaymentEnabled === undefined &&
+      client.partnerPaymentEnabled === false);
+  if (isDisabled) {
+    return {
+      partnerSoftwareCharges: 0,
+      partnerWhatsappPerMessageCharges: 0,
+      partnerWhatsappPerMonthCharges: 0,
+      partnerWhatsappCharges: 0,
+      partnerChatbotCharges: 0,
+      partnerTotalPayment: 0,
+    };
+  }
+
+  const resolvedSoftwareCap = Math.max(
+    0,
+    Number(
+      softwareCharges ??
+        rec?.softwareCharges ??
+        (client.softwareEnabled !== false ? client.softwareCharges : 0)
+    ) || 0
+  );
+  const resolvedChatbotCap = Math.max(
+    0,
+    Number(
+      chatbotCharges ??
+        rec?.chatbotCharges ??
+        (client.chatbotEnabled !== false ? client.chatbotCharges : 0)
+    ) || 0
+  );
+  const resolvedWhatsappCap = Math.max(0, Number(whatsappCharges) || 0);
+
+  const rawPartnerSoftware = Math.max(
+    0,
+    Number(rec?.partnerSoftwareCharges ?? client.partnerSoftwareCharges ?? 0) || 0
+  );
+  const partnerSoftwareCharges = Math.min(resolvedSoftwareCap, rawPartnerSoftware);
+
+  const rawPartnerChatbot = Math.max(
+    0,
+    Number(rec?.partnerChatbotCharges ?? client.partnerChatbotCharges ?? 0) || 0
+  );
+  const partnerChatbotCharges = Math.min(resolvedChatbotCap, rawPartnerChatbot);
+
+  // Per-month WhatsApp partner cut is only available in per_month mode with positive service charges, capped to the service amount
+  const hasPerMonthCharges =
+    billingType === 'per_month' && resolvedWhatsappCap > 0;
+  const rawPartnerPerMonth = Math.max(
+    0,
+    Number(
+      rec?.partnerWhatsappPerMonthCharges !== undefined
+        ? rec.partnerWhatsappPerMonthCharges
+        : client.partnerWhatsappPerMonthCharges !== undefined
+        ? client.partnerWhatsappPerMonthCharges
+        : billingType === 'per_month'
+        ? rec?.partnerWhatsappCharges ?? client.partnerWhatsappCharges ?? 0
+        : 0
+    ) || 0
+  );
+  const partnerWhatsappPerMonthCharges = hasPerMonthCharges
+    ? Math.min(resolvedWhatsappCap, rawPartnerPerMonth)
+    : 0;
+
+  // Per-message WhatsApp partner cut is only available in per_message mode with positive service charges, capped to the service amount
+  const hasPerMessageCharges =
+    billingType === 'per_message' && resolvedWhatsappCap > 0;
+  const rawPartnerPerMessage = Math.max(
+    0,
+    Number(
+      rec?.partnerWhatsappPerMessageCharges !== undefined
+        ? rec.partnerWhatsappPerMessageCharges
+        : rec?.partnerWhatsappCharges !== undefined &&
+          rec?.whatsappBillingType !== 'per_month'
+        ? rec.partnerWhatsappCharges
+        : 0
+    ) || 0
+  );
+  const partnerWhatsappPerMessageCharges = hasPerMessageCharges
+    ? Math.min(resolvedWhatsappCap, rawPartnerPerMessage)
+    : 0;
+
+  const partnerWhatsappCharges =
+    partnerWhatsappPerMessageCharges + partnerWhatsappPerMonthCharges;
+  const partnerTotalPayment =
+    partnerSoftwareCharges + partnerWhatsappCharges + partnerChatbotCharges;
+
+  return {
+    partnerSoftwareCharges,
+    partnerWhatsappPerMessageCharges,
+    partnerWhatsappPerMonthCharges,
+    partnerWhatsappCharges,
+    partnerChatbotCharges,
+    partnerTotalPayment,
+  };
+}
+
 export function getOrComputeMonthlyRecord(
   client: ClientEntity,
   month: string,
@@ -352,28 +464,56 @@ export function getOrComputeMonthlyRecord(
   const numSuffix =
     client.id.replace(/\D/g, '').slice(-3).padStart(3, '0') || '001';
 
-  // Baseline recurring charges configured for this school
-  const baseSoftware = Number(client.softwareCharges) || 0;
+  // Baseline recurring charges configured for this school (0 if service is disabled/not provided)
+  const baseSoftware =
+    client.softwareEnabled !== false ? Math.max(0, Number(client.softwareCharges) || 0) : 0;
   const baseBillingType = client.whatsappBillingType || 'per_message';
-  const baseWhatsappRate = Number(client.whatsappRate) || 0;
-  const baseWhatsappMessages = Number(client.whatsappMessages) || 0;
-  const baseComputedWhatsapp = Math.round(baseWhatsappRate * baseWhatsappMessages);
-  const baseDirectWhatsapp = Number(client.whatsappCharges) || 0;
-  const baseWhatsappCharges =
-    baseBillingType === 'per_month'
-      ? (baseDirectWhatsapp > 0 ? baseDirectWhatsapp : baseWhatsappRate > 0 ? baseWhatsappRate : baseComputedWhatsapp)
-      : (baseComputedWhatsapp > 0 ? baseComputedWhatsapp : baseDirectWhatsapp);
-  const baseChatbot = Number(client.chatbotCharges) || 0;
+  const baseWhatsappRate =
+    client.whatsappEnabled !== false ? Math.max(0, Number(client.whatsappRate) || 0) : 0;
+  const baseDirectWhatsapp =
+    client.whatsappEnabled !== false ? Math.max(0, Number(client.whatsappCharges) || 0) : 0;
+  // Flat per-month WhatsApp charges recur every month; per-message WhatsApp charges start at 0 every month
+  const basePerMonthWhatsappCharges =
+    client.whatsappEnabled !== false && baseBillingType === 'per_month'
+      ? (baseDirectWhatsapp > 0 ? baseDirectWhatsapp : baseWhatsappRate)
+      : 0;
+  const baseChatbot =
+    client.chatbotEnabled !== false ? Math.max(0, Number(client.chatbotCharges) || 0) : 0;
 
-  // Partner baseline cut for this school (zero if explicitly disabled)
+  // Partner baseline cut for this school (zero if disabled, service not provided, or capped to service amount)
   const isBasePartnerDisabled = client.partnerPaymentEnabled === false;
-  const basePartnerSoftware = isBasePartnerDisabled ? 0 : Number(client.partnerSoftwareCharges) || 0;
-  const basePartnerWhatsapp = isBasePartnerDisabled ? 0 : Number(client.partnerWhatsappCharges) || 0;
-  const basePartnerChatbot = isBasePartnerDisabled ? 0 : Number(client.partnerChatbotCharges) || 0;
+  const basePartnerSoftware =
+    isBasePartnerDisabled || client.softwareEnabled === false || baseSoftware <= 0
+      ? 0
+      : Math.min(baseSoftware, Math.max(0, Number(client.partnerSoftwareCharges) || 0));
+  const basePartnerWhatsappPerMonth =
+    isBasePartnerDisabled ||
+    client.whatsappEnabled === false ||
+    baseBillingType !== 'per_month' ||
+    basePerMonthWhatsappCharges <= 0
+      ? 0
+      : Math.min(
+          basePerMonthWhatsappCharges,
+          Math.max(
+            0,
+            Number(
+              client.partnerWhatsappPerMonthCharges !== undefined
+                ? client.partnerWhatsappPerMonthCharges
+                : client.partnerWhatsappCharges || 0
+            ) || 0
+          )
+        );
+  // At every start of month, per-message WhatsApp charges = 0 so partner per-message WhatsApp cut = 0
+  const basePartnerWhatsappPerMessage = 0;
+  const basePartnerWhatsapp =
+    basePartnerWhatsappPerMessage + basePartnerWhatsappPerMonth;
+  const basePartnerChatbot =
+    isBasePartnerDisabled || client.chatbotEnabled === false || baseChatbot <= 0
+      ? 0
+      : Math.min(baseChatbot, Math.max(0, Number(client.partnerChatbotCharges) || 0));
   const basePartnerTotal = isBasePartnerDisabled
     ? 0
-    : Number(client.partnerTotalPayment) ||
-      (basePartnerSoftware + basePartnerWhatsapp + basePartnerChatbot);
+    : basePartnerSoftware + basePartnerWhatsapp + basePartnerChatbot;
 
   if (isPriorToStart) {
     // If user explicitly created or paid a record for this earlier month, honor it
@@ -414,6 +554,8 @@ export function getOrComputeMonthlyRecord(
       partnerName: client.partnerName,
       partnerPaymentEnabled: client.partnerPaymentEnabled,
       partnerSoftwareCharges: 0,
+      partnerWhatsappPerMessageCharges: 0,
+      partnerWhatsappPerMonthCharges: 0,
       partnerWhatsappCharges: 0,
       partnerChatbotCharges: 0,
       partnerTotalPayment: 0,
@@ -466,10 +608,9 @@ export function getOrComputeMonthlyRecord(
         ? Number(existing.whatsappRate)
         : baseWhatsappRate;
     const rawMessages =
-      existing.whatsappMessages !== undefined &&
-      (Number(existing.whatsappMessages) !== 0 || hasMonthActivity)
-        ? Number(existing.whatsappMessages)
-        : baseWhatsappMessages;
+      existing.whatsappMessages !== undefined
+        ? Number(existing.whatsappMessages) || 0
+        : 0;
     const computedFromPerMsg = Math.round(rawRate * rawMessages);
 
     const billingType =
@@ -485,7 +626,7 @@ export function getOrComputeMonthlyRecord(
       (Number(existing.whatsappCharges) !== 0 || hasMonthActivity);
     const savedDirectWhatsapp = hasExplicitDirectWhatsapp
       ? Number(existing.whatsappCharges)
-      : baseDirectWhatsapp;
+      : basePerMonthWhatsappCharges;
 
     let whatsappCharges =
       billingType === 'per_month'
@@ -493,22 +634,23 @@ export function getOrComputeMonthlyRecord(
             ? savedDirectWhatsapp
             : hasExplicitDirectWhatsapp
             ? 0
+            : basePerMonthWhatsappCharges > 0
+            ? basePerMonthWhatsappCharges
             : rawRate > 0
             ? rawRate
             : computedFromPerMsg)
-        : existing.whatsappMessages !== undefined && hasMonthActivity
-        ? computedFromPerMsg
-        : computedFromPerMsg !== 0
-        ? computedFromPerMsg
-        : savedDirectWhatsapp;
+        : computedFromPerMsg;
     if (
+      billingType === 'per_month' &&
       whatsappCharges === 0 &&
-      baseWhatsappCharges > 0 &&
+      basePerMonthWhatsappCharges > 0 &&
       !hasMonthActivity &&
       !hasExplicitDirectWhatsapp
     ) {
-      whatsappCharges = baseWhatsappCharges;
+      whatsappCharges = basePerMonthWhatsappCharges;
     }
+
+    const effectiveMessages = billingType === 'per_month' ? 0 : rawMessages;
 
     const chatbotCharges =
       existing.chatbotCharges !== undefined &&
@@ -536,39 +678,87 @@ export function getOrComputeMonthlyRecord(
       (existing.partnerPaymentEnabled === undefined &&
         client.partnerPaymentEnabled === false);
 
-    const partnerSoftwareCharges = isRecordPartnerDisabled
-      ? 0
-      : existing.partnerSoftwareCharges !== undefined &&
-        Number(existing.partnerSoftwareCharges) > 0
-      ? Number(existing.partnerSoftwareCharges)
-      : basePartnerSoftware;
-    const partnerWhatsappCharges = isRecordPartnerDisabled
-      ? 0
-      : existing.partnerWhatsappCharges !== undefined &&
-        Number(existing.partnerWhatsappCharges) > 0
-      ? Number(existing.partnerWhatsappCharges)
-      : basePartnerWhatsapp;
-    const partnerChatbotCharges = isRecordPartnerDisabled
-      ? 0
-      : existing.partnerChatbotCharges !== undefined &&
-        Number(existing.partnerChatbotCharges) > 0
-      ? Number(existing.partnerChatbotCharges)
-      : basePartnerChatbot;
+    const softwareCap = Math.max(0, softwareCharges);
+    const rawPartnerSoftware =
+      existing.partnerSoftwareCharges !== undefined &&
+      (Number(existing.partnerSoftwareCharges) > 0 ||
+        existing.partnerPaymentEnabled !== undefined)
+        ? Math.max(0, Number(existing.partnerSoftwareCharges) || 0)
+        : basePartnerSoftware;
+    const partnerSoftwareCharges =
+      isRecordPartnerDisabled || softwareCap <= 0
+        ? 0
+        : Math.min(softwareCap, rawPartnerSoftware);
+
+    // Separate WhatsApp Per-Message Cut vs WhatsApp Per-Month Cut
+    // Partner cut is ONLY available for the active WhatsApp billing mode and never exceeds that service amount
+    const perMonthWhatsappCharges =
+      billingType === 'per_month' ? Math.max(0, whatsappCharges) : 0;
+    const rawPartnerPerMonth =
+      existing.partnerWhatsappPerMonthCharges !== undefined
+        ? Math.max(0, Number(existing.partnerWhatsappPerMonthCharges) || 0)
+        : client.partnerWhatsappPerMonthCharges !== undefined
+        ? Math.max(0, Number(client.partnerWhatsappPerMonthCharges) || 0)
+        : billingType === 'per_month'
+        ? Math.max(
+            0,
+            Number(
+              existing.partnerWhatsappCharges !== undefined &&
+                Number(existing.partnerWhatsappCharges) > 0
+                ? existing.partnerWhatsappCharges
+                : client.partnerWhatsappCharges || 0
+            ) || 0
+          )
+        : 0;
+    const partnerWhatsappPerMonthCharges =
+      isRecordPartnerDisabled ||
+      billingType !== 'per_month' ||
+      perMonthWhatsappCharges <= 0
+        ? 0
+        : Math.min(perMonthWhatsappCharges, rawPartnerPerMonth);
+
+    // Partner cut for WhatsApp per-message charges automatically equals 0 whenever per-message charges = 0 (or in per_month mode)
+    const perMessageWhatsappCharges =
+      billingType === 'per_message' ? Math.max(0, whatsappCharges) : 0;
+    const rawPartnerPerMessage =
+      existing.partnerWhatsappPerMessageCharges !== undefined
+        ? Math.max(0, Number(existing.partnerWhatsappPerMessageCharges) || 0)
+        : existing.partnerWhatsappCharges !== undefined &&
+          Number(existing.partnerWhatsappCharges) > 0
+        ? Math.max(0, Number(existing.partnerWhatsappCharges) || 0)
+        : Math.max(0, Number(client.partnerWhatsappPerMessageCharges) || 0);
+    const partnerWhatsappPerMessageCharges =
+      isRecordPartnerDisabled ||
+      billingType !== 'per_message' ||
+      perMessageWhatsappCharges <= 0
+        ? 0
+        : Math.min(perMessageWhatsappCharges, rawPartnerPerMessage);
+
+    const partnerWhatsappCharges =
+      partnerWhatsappPerMessageCharges + partnerWhatsappPerMonthCharges;
+
+    const chatbotCap = Math.max(0, chatbotCharges);
+    const rawPartnerChatbot =
+      existing.partnerChatbotCharges !== undefined &&
+      (Number(existing.partnerChatbotCharges) > 0 ||
+        existing.partnerPaymentEnabled !== undefined)
+        ? Math.max(0, Number(existing.partnerChatbotCharges) || 0)
+        : basePartnerChatbot;
+    const partnerChatbotCharges =
+      isRecordPartnerDisabled || chatbotCap <= 0
+        ? 0
+        : Math.min(chatbotCap, rawPartnerChatbot);
+
     const partnerTotalPayment = isRecordPartnerDisabled
       ? 0
-      : existing.partnerTotalPayment !== undefined &&
-        Number(existing.partnerTotalPayment) > 0
-      ? Number(existing.partnerTotalPayment)
-      : basePartnerTotal > 0
-      ? basePartnerTotal
       : partnerSoftwareCharges + partnerWhatsappCharges + partnerChatbotCharges;
 
     return {
       ...existing,
       softwareCharges,
       whatsappBillingType: billingType,
-      whatsappRate: rawRate,
-      whatsappMessages: rawMessages,
+      whatsappRate: billingType === 'per_month' ? 0 : rawRate,
+      whatsappMessages: effectiveMessages,
       whatsappCharges,
       chatbotCharges,
       currentMonthTotal,
@@ -588,6 +778,8 @@ export function getOrComputeMonthlyRecord(
         ? false
         : existing.partnerPaymentEnabled ?? client.partnerPaymentEnabled,
       partnerSoftwareCharges,
+      partnerWhatsappPerMessageCharges,
+      partnerWhatsappPerMonthCharges,
       partnerWhatsappCharges,
       partnerChatbotCharges,
       partnerTotalPayment,
@@ -602,13 +794,16 @@ export function getOrComputeMonthlyRecord(
     };
   }
 
-  // When no existing record is saved for this month, use the school's configured fee structure
-  // so that the amounts of all descriptions remain the same for all active months from start month onward
+  // When no existing record is saved for this month (Start of a New Month):
+  // - Software, Chatbot, and fixed Per-Month WhatsApp charges continue automatically
+  // - Per-Message WhatsApp messages & charges reset to 0 at every start of month
+  // - Partner cut for Per-Message WhatsApp charges automatically equals 0
   const softwareCharges = baseSoftware;
   const whatsappBillingType = baseBillingType;
-  const whatsappRate = baseWhatsappRate;
-  const whatsappMessages = baseWhatsappMessages;
-  const whatsappCharges = baseWhatsappCharges;
+  const whatsappRate = whatsappBillingType === 'per_month' ? 0 : baseWhatsappRate;
+  const whatsappMessages = 0;
+  const whatsappCharges =
+    whatsappBillingType === 'per_month' ? basePerMonthWhatsappCharges : 0;
   const chatbotCharges = baseChatbot;
   const currentMonthTotal = softwareCharges + whatsappCharges + chatbotCharges;
   const totalAmount = currentMonthTotal + carriedDues;
@@ -640,6 +835,8 @@ export function getOrComputeMonthlyRecord(
     partnerName: client.partnerName,
     partnerPaymentEnabled: client.partnerPaymentEnabled,
     partnerSoftwareCharges: basePartnerSoftware,
+    partnerWhatsappPerMessageCharges: basePartnerWhatsappPerMessage,
+    partnerWhatsappPerMonthCharges: basePartnerWhatsappPerMonth,
     partnerWhatsappCharges: basePartnerWhatsapp,
     partnerChatbotCharges: basePartnerChatbot,
     partnerTotalPayment: basePartnerTotal,

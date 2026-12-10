@@ -12,10 +12,263 @@ import {
   InvoiceTheme,
   PaymentQrCodeItem,
 } from '../types';
+import { auth, syncPublicInvoiceToFirestore } from '../firebase';
 import {
   DEFAULT_BRAND_LOGO_DATA_URL,
   resolveActiveLogoUrl,
 } from './usePWAInstall';
+
+const publicShareIdByContentKey = new Map<string, string>();
+const syncedPublicShareIds = new Set<string>();
+
+function getAppBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  return `${window.location.origin}${cleanPath}`;
+}
+
+export function createPublicInvoiceShareId(): string {
+  const alphabet =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let suffix = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(20);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i++) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+  } else {
+    for (let i = 0; i < 20; i++) {
+      suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+  }
+  return `inv_${suffix}`;
+}
+
+function getInvoiceLinkContentKey(
+  docData: InvoiceEditableDocument,
+  currency: string
+): string {
+  return [
+    docData.clientId || '',
+    docData.invoiceNumber || '',
+    docData.billingMonth || '',
+    docData.invoiceDate || '',
+    docData.dueDate || '',
+    Number(docData.softwareCharges) || 0,
+    Number(docData.whatsappCharges) || 0,
+    Number(docData.chatbotCharges) || 0,
+    Number(docData.previousDues) || 0,
+    Number(docData.amountPaid) || 0,
+    docData.status || '',
+    docData.invoiceNote || '',
+    docData.payments?.length || 0,
+    currency || 'Rs.',
+  ].join('|');
+}
+
+function getOrCreatePublicShareId(
+  docData: InvoiceEditableDocument,
+  currency: string
+): string {
+  const key = getInvoiceLinkContentKey(docData, currency);
+  const existing = publicShareIdByContentKey.get(key);
+  if (existing) return existing;
+  const fresh = createPublicInvoiceShareId();
+  publicShareIdByContentKey.set(key, fresh);
+  return fresh;
+}
+
+export function encodePublicInvoiceData(
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.'
+): string {
+  const compactQrCodes = Array.isArray(docData.qrCodes)
+    ? docData.qrCodes.slice(0, 6).map((qr) => ({
+        id: qr.id,
+        label: qr.label,
+        bankName: qr.bankName,
+        accountTitle: qr.accountTitle,
+        accountNumber: qr.accountNumber,
+        dataUrl: '',
+      }))
+    : [];
+
+  const compactPayload = {
+    cur: currency || 'Rs.',
+    doc: {
+      id: docData.id,
+      clientId: docData.clientId,
+      headerTitle: docData.headerTitle,
+      headerNote: docData.headerNote,
+      invoiceNumber: docData.invoiceNumber,
+      invoiceDate: docData.invoiceDate,
+      dueDate: docData.dueDate,
+      billingMonth: docData.billingMonth,
+      companyName: docData.companyName,
+      companyTagline: docData.companyTagline,
+      companyPhone: docData.companyPhone,
+      companyWebsite: docData.companyWebsite,
+      clientName: docData.clientName,
+      softwareLabel: docData.softwareLabel,
+      softwareCharges: Number(docData.softwareCharges) || 0,
+      whatsappLabel: docData.whatsappLabel,
+      whatsappBillingType: docData.whatsappBillingType || 'per_message',
+      whatsappRate: Number(docData.whatsappRate) || 0,
+      whatsappMessages: Number(docData.whatsappMessages) || 0,
+      whatsappCharges: Number(docData.whatsappCharges) || 0,
+      chatbotLabel: docData.chatbotLabel,
+      chatbotCharges: Number(docData.chatbotCharges) || 0,
+      previousDuesLabel: docData.previousDuesLabel,
+      previousDues: Number(docData.previousDues) || 0,
+      amountPaid: Number(docData.amountPaid) || 0,
+      invoiceNote: docData.invoiceNote || '',
+      footerThankYou: docData.footerThankYou,
+      footerTerms: docData.footerTerms,
+      qrLabel: docData.qrLabel,
+      showQrCode: docData.showQrCode !== false,
+      qrCodes: compactQrCodes,
+      theme: docData.theme || 'royal-blue',
+      status: docData.status || 'Unpaid',
+      payments: Array.isArray(docData.payments)
+        ? docData.payments.slice(-5)
+        : [],
+    },
+  };
+
+  try {
+    const json = JSON.stringify(compactPayload);
+    const bytes = new TextEncoder().encode(json);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function decodePublicInvoiceData(
+  encodedToken: string
+): { doc: InvoiceEditableDocument; currency: string } | null {
+  try {
+    const normalized = encodedToken.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + '='.repeat(padLen);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as {
+      cur?: string;
+      doc?: Partial<InvoiceEditableDocument>;
+    };
+    if (!parsed || !parsed.doc || !parsed.doc.invoiceNumber) return null;
+    const d = parsed.doc;
+    return {
+      currency: parsed.cur || 'Rs.',
+      doc: {
+        id: d.id || 'shared-invoice',
+        clientId: d.clientId || '',
+        headerTitle: d.headerTitle || 'INVOICE',
+        headerNote: d.headerNote || '',
+        invoiceNumber: d.invoiceNumber || 'INV-001',
+        invoiceDate: d.invoiceDate || '',
+        dueDate: d.dueDate || '',
+        billingMonth: d.billingMonth || '',
+        companyName: d.companyName || 'InvoicePro',
+        companyTagline: d.companyTagline || '',
+        companyPhone: d.companyPhone || '',
+        companyEmail: '',
+        companyWebsite: d.companyWebsite || '',
+        clientName: d.clientName || 'Client',
+        clientAddress: '',
+        clientPhone: '',
+        softwareLabel: d.softwareLabel || 'Software Charges',
+        softwareCharges: Number(d.softwareCharges) || 0,
+        whatsappLabel: d.whatsappLabel || 'WhatsApp Charges',
+        whatsappBillingType:
+          d.whatsappBillingType === 'per_month' ? 'per_month' : 'per_message',
+        whatsappRate: Number(d.whatsappRate) || 0,
+        whatsappMessages: Number(d.whatsappMessages) || 0,
+        whatsappCharges: Number(d.whatsappCharges) || 0,
+        chatbotLabel: d.chatbotLabel || 'Chatbot Charges',
+        chatbotCharges: Number(d.chatbotCharges) || 0,
+        previousDuesLabel: d.previousDuesLabel || 'Previous Dues',
+        previousDues: Number(d.previousDues) || 0,
+        amountPaid: Number(d.amountPaid) || 0,
+        invoiceNote: d.invoiceNote || '',
+        footerThankYou:
+          d.footerThankYou || 'Thank you for your business & trust!',
+        footerTerms: d.footerTerms || '',
+        qrLabel: d.qrLabel || 'Scan to Pay',
+        showQrCode: d.showQrCode !== false,
+        qrCodes: Array.isArray(d.qrCodes) ? d.qrCodes : [],
+        theme: d.theme || 'royal-blue',
+        status: d.status || 'Unpaid',
+        payments: Array.isArray(d.payments) ? d.payments : [],
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getPreviewPublicInvoiceUrl(
+  docData: InvoiceEditableDocument,
+  currency: string
+): string {
+  const base = getAppBaseUrl();
+  if (auth.currentUser) {
+    const shareId = getOrCreatePublicShareId(docData, currency);
+    return `${base}/?invoice=${encodeURIComponent(shareId)}`;
+  }
+  const token = encodePublicInvoiceData(docData, currency);
+  return token ? `${base}/?invoiceData=${token}` : base;
+}
+
+export function createAndSyncPublicInvoiceUrl(
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.'
+): string {
+  const base = getAppBaseUrl();
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    const shareId = getOrCreatePublicShareId(docData, currency);
+    const pdfUrl = `${base}/?invoice=${encodeURIComponent(shareId)}`;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(
+          `probill_public_inv_${shareId}`,
+          JSON.stringify({ doc: docData, currency })
+        );
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    const syncKey = `${currentUser.uid}:${shareId}`;
+    if (!syncedPublicShareIds.has(syncKey)) {
+      syncedPublicShareIds.add(syncKey);
+      void syncPublicInvoiceToFirestore(
+        currentUser.uid,
+        shareId,
+        docData,
+        currency
+      ).catch(() => {
+        syncedPublicShareIds.delete(syncKey);
+      });
+    }
+    return pdfUrl;
+  }
+  const token = encodePublicInvoiceData(docData, currency);
+  return token ? `${base}/?invoiceData=${token}` : base;
+}
 
 export function buildEditableInvoiceFromClient(
   company: CompanyProfile,
@@ -1279,18 +1532,105 @@ export function printInvoiceDocument(
   executeSystemPrint();
 }
 
+function inferDefaultCountryCode(
+  companyPhone?: string,
+  currency?: string
+): string {
+  const trimmedComp = (companyPhone || '').trim();
+  if (trimmedComp.startsWith('+')) {
+    const compDigits = trimmedComp.slice(1).replace(/[^0-9]/g, '');
+    for (const code of ['971', '966', '974', '965', '968', '973', '92', '91', '44', '61', '1']) {
+      if (compDigits.startsWith(code) && compDigits.length >= code.length + 7) {
+        return code;
+      }
+    }
+  } else if (trimmedComp.startsWith('00')) {
+    const compDigits = trimmedComp.slice(2).replace(/[^0-9]/g, '');
+    for (const code of ['971', '966', '974', '965', '968', '973', '92', '91', '44', '61', '1']) {
+      if (compDigits.startsWith(code) && compDigits.length >= code.length + 7) {
+        return code;
+      }
+    }
+  }
+
+  const cur = (currency || '').trim().toUpperCase();
+  if (cur.includes('INR') || cur.includes('₹')) return '91';
+  if (cur.includes('AED')) return '971';
+  if (cur.includes('SAR')) return '966';
+  if (cur.includes('GBP') || cur.includes('£')) return '44';
+  if (cur.includes('USD') || cur === '$') return '1';
+  return '92';
+}
+
 /**
- * Builds synchronous WhatsApp share link & message text for one invoice.
+ * Converts local or formatted phone numbers (e.g., "0300-1234567", "03001234567",
+ * "0092 300 1234567", "+92 300 1234567", "3001234567") into clean international
+ * digits without "+" or leading zeros, ready for https://wa.me/{digits}.
+ */
+export function normalizePhoneForWhatsApp(
+  rawPhone?: string,
+  companyPhone?: string,
+  currency = 'Rs.'
+): string {
+  const firstSegment = (rawPhone || '').split(/[/,;|]+/)[0]?.trim() || '';
+  if (!firstSegment) return '';
+
+  const defaultCC = inferDefaultCountryCode(companyPhone, currency);
+  const hasPlus = firstSegment.startsWith('+');
+  let digits = firstSegment.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.startsWith('0')) {
+    digits = `${defaultCC}${digits.slice(1)}`;
+  } else if (!hasPlus) {
+    if (defaultCC === '92' && digits.length === 10 && digits.startsWith('3')) {
+      digits = `92${digits}`;
+    } else if (
+      (defaultCC === '91' || defaultCC === '1') &&
+      digits.length === 10
+    ) {
+      digits = `${defaultCC}${digits}`;
+    }
+  }
+
+  // Strip common trunk zero accidentally left after country code (e.g. +92 0300...)
+  for (const cc of ['971', '966', '974', '965', '968', '973', '92', '91', '44', '61']) {
+    if (digits.startsWith(`${cc}0`) && digits.length >= cc.length + 10) {
+      digits = `${cc}${digits.slice(cc.length + 1)}`;
+      break;
+    }
+  }
+
+  return digits;
+}
+
+/**
+ * Builds synchronous WhatsApp share link & message text for one invoice,
+ * automatically including a direct link to open/download the PDF invoice.
  */
 export function buildWhatsAppInvoiceShareData(
   docData: InvoiceEditableDocument,
-  currency = 'Rs.'
+  currency = 'Rs.',
+  options?: {
+    pdfUrl?: string;
+    includePdfLink?: boolean;
+  }
 ): {
   filename: string;
   whatsappUrl: string;
   messageText: string;
+  normalizedPhone: string;
+  pdfUrl: string;
 } {
   const filename = getClientPdfFilename(docData);
+  const resolvedPdfUrl =
+    options?.includePdfLink === false
+      ? ''
+      : options?.pdfUrl || getPreviewPublicInvoiceUrl(docData, currency);
 
   const currentMonthTotal =
     (Number(docData.softwareCharges) || 0) +
@@ -1349,50 +1689,234 @@ export function buildWhatsAppInvoiceShareData(
     lines.push(``, `*Note:* ${docData.invoiceNote.trim()}`);
   }
 
+  if (resolvedPdfUrl) {
+    lines.push(
+      ``,
+      `📄 *Open / Download PDF Invoice:*`,
+      resolvedPdfUrl
+    );
+  }
+
   lines.push(``, `${docData.footerThankYou}`);
 
   const messageText = lines.join('\n');
-  const cleanPhone = (docData.clientPhone || '').replace(/[^0-9]/g, '');
-  const whatsappUrl = cleanPhone
-    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`
+  const normalizedPhone = normalizePhoneForWhatsApp(
+    docData.clientPhone,
+    docData.companyPhone,
+    currency
+  );
+  const whatsappUrl = normalizedPhone
+    ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(messageText)}`
     : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
 
   return {
     filename,
     whatsappUrl,
     messageText,
+    normalizedPhone,
+    pdfUrl: resolvedPdfUrl,
+  };
+}
+
+export function buildWhatsAppPdfFile(
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.'
+): File {
+  const filename = getClientPdfFilename(docData);
+  const pdf = buildInvoicePdfInstance(docData, currency);
+  const pdfBlob = pdf.output('blob');
+  return new File([pdfBlob], filename, { type: 'application/pdf' });
+}
+
+export function canSharePdfFilesNatively(): boolean {
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.canShare !== 'function' ||
+    typeof navigator.share !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    const probe = new File([new Blob(['%PDF-1.4'], { type: 'application/pdf' })], 'probe.pdf', {
+      type: 'application/pdf',
+    });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+export function openWhatsAppUrlDirect(whatsappUrl: string): void {
+  const link = document.createElement('a');
+  link.href = whatsappUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+/**
+ * Synchronously syncs the public PDF link, downloads the invoice PDF, AND opens WhatsApp
+ * directly to that person's entered phone number with the full invoice message & PDF link pre-filled.
+ */
+export function triggerDesktopPdfAndWhatsAppSync(
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.',
+  options?: { pdfUrl?: string }
+): {
+  filename: string;
+  whatsappUrl: string;
+  messageText: string;
+  normalizedPhone: string;
+  pdfUrl: string;
+} {
+  const pdfUrl = options?.pdfUrl || createAndSyncPublicInvoiceUrl(docData, currency);
+  const { filename, whatsappUrl, messageText, normalizedPhone } =
+    buildWhatsAppInvoiceShareData(docData, currency, { pdfUrl });
+  try {
+    downloadInvoicePdfWithClientName(docData, currency);
+  } catch {
+    // Continue to open WhatsApp chat even if PDF save fails
+  }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(messageText).catch(() => {});
+    }
+  } catch {
+    // ignore clipboard permission issues
+  }
+  openWhatsAppUrlDirect(whatsappUrl);
+  return { filename, whatsappUrl, messageText, normalizedPhone, pdfUrl };
+}
+
+export interface WhatsAppPdfTextSendResult {
+  status:
+    | 'shared_natively'
+    | 'downloaded_and_opened'
+    | 'cancelled'
+    | 'gesture_required';
+  filename: string;
+  whatsappUrl: string;
+  messageText: string;
+  normalizedPhone: string;
+  pdfUrl: string;
+}
+
+/**
+ * Sends BOTH the generated PDF file and the formatted WhatsApp message text (including direct PDF link)
+ * to the school's entered phone number.
+ */
+export async function sendInvoicePdfAndTextViaWhatsApp(
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.',
+  options?: {
+    allowFallbackOpenOnNotAllowed?: boolean;
+    preferSystemShareSheet?: boolean;
+    pdfUrl?: string;
+  }
+): Promise<WhatsAppPdfTextSendResult> {
+  const pdfUrl = options?.pdfUrl || createAndSyncPublicInvoiceUrl(docData, currency);
+  const { filename, whatsappUrl, messageText, normalizedPhone } =
+    buildWhatsAppInvoiceShareData(docData, currency, { pdfUrl });
+
+  const shouldTrySystemShare =
+    canSharePdfFilesNatively() &&
+    (options?.preferSystemShareSheet === true || !normalizedPhone);
+
+  if (shouldTrySystemShare) {
+    try {
+      const pdfFile = buildWhatsAppPdfFile(docData, currency);
+      await navigator.share({
+        title: `${docData.clientName} - Invoice ${docData.invoiceNumber}`,
+        text: messageText,
+        files: [pdfFile],
+      });
+      return {
+        status: 'shared_natively',
+        filename,
+        whatsappUrl,
+        messageText,
+        normalizedPhone,
+        pdfUrl,
+      };
+    } catch (err: unknown) {
+      const errName =
+        err && typeof err === 'object' && 'name' in err
+          ? String((err as { name?: string }).name)
+          : '';
+      if (errName === 'AbortError') {
+        return {
+          status: 'cancelled',
+          filename,
+          whatsappUrl,
+          messageText,
+          normalizedPhone,
+          pdfUrl,
+        };
+      }
+      if (
+        errName === 'NotAllowedError' &&
+        !options?.allowFallbackOpenOnNotAllowed
+      ) {
+        return {
+          status: 'gesture_required',
+          filename,
+          whatsappUrl,
+          messageText,
+          normalizedPhone,
+          pdfUrl,
+        };
+      }
+    }
+  }
+
+  triggerDesktopPdfAndWhatsAppSync(docData, currency, { pdfUrl });
+  return {
+    status: 'downloaded_and_opened',
+    filename,
+    whatsappUrl,
+    messageText,
+    normalizedPhone,
+    pdfUrl,
   };
 }
 
 /**
- * Prepares WhatsApp invoice share WITHOUT downloading the PDF file.
+ * Prepares WhatsApp invoice share targeting the school's entered phone number,
+ * ensuring the public PDF invoice link is synced and included in messageText.
  */
 export async function prepareWhatsAppPdfShare(
   docData: InvoiceEditableDocument,
-  currency = 'Rs.'
+  currency = 'Rs.',
+  options?: {
+    downloadPdfIfNoNativeShare?: boolean;
+    preferSystemShareSheet?: boolean;
+    pdfUrl?: string;
+  }
 ): Promise<{
   filename: string;
   whatsappUrl: string;
   messageText: string;
+  normalizedPhone: string;
+  pdfUrl: string;
   sharedNatively: boolean;
+  downloadedPdf?: boolean;
 }> {
-  const { filename, whatsappUrl, messageText } = buildWhatsAppInvoiceShareData(
-    docData,
-    currency
-  );
+  const pdfUrl = options?.pdfUrl || createAndSyncPublicInvoiceUrl(docData, currency);
+  const { filename, whatsappUrl, messageText, normalizedPhone } =
+    buildWhatsAppInvoiceShareData(docData, currency, { pdfUrl });
 
-  // NOTE: Do NOT call pdf.save(filename) here so sharing via WhatsApp never triggers a file download.
   let sharedNatively = false;
-  if (
+  const shouldTrySystemShare =
     typeof navigator !== 'undefined' &&
-    typeof navigator.canShare === 'function'
-  ) {
+    typeof navigator.canShare === 'function' &&
+    (options?.preferSystemShareSheet === true || !normalizedPhone);
+
+  if (shouldTrySystemShare) {
     try {
-      const pdf = buildInvoicePdfInstance(docData, currency);
-      const pdfBlob = pdf.output('blob');
-      const pdfFile = new File([pdfBlob], filename, {
-        type: 'application/pdf',
-      });
+      const pdfFile = buildWhatsAppPdfFile(docData, currency);
       if (navigator.canShare({ files: [pdfFile] })) {
         await navigator.share({
           title: `${docData.clientName} - Invoice ${docData.invoiceNumber}`,
@@ -1402,7 +1926,17 @@ export async function prepareWhatsAppPdfShare(
         sharedNatively = true;
       }
     } catch {
-      // User cancelled or browser blocked native file share; proceed to WhatsApp chat link
+      // User cancelled or browser blocked native file share; proceed below
+    }
+  }
+
+  let downloadedPdf = false;
+  if (!sharedNatively && options?.downloadPdfIfNoNativeShare) {
+    try {
+      downloadInvoicePdfWithClientName(docData, currency);
+      downloadedPdf = true;
+    } catch {
+      // ignore download error
     }
   }
 
@@ -1410,6 +1944,11 @@ export async function prepareWhatsAppPdfShare(
     filename,
     whatsappUrl,
     messageText,
+    normalizedPhone,
+    pdfUrl,
     sharedNatively,
+    downloadedPdf,
   };
 }
+
+

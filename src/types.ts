@@ -166,6 +166,8 @@ export interface MonthlyLedgerRecord {
   partnerName?: string;
   partnerPaymentEnabled?: boolean;
   partnerSoftwareCharges?: number;
+  partnerWhatsappPerMessageCharges?: number;
+  partnerWhatsappPerMonthCharges?: number;
   partnerWhatsappCharges?: number;
   partnerChatbotCharges?: number;
   partnerTotalPayment?: number;
@@ -197,6 +199,8 @@ export interface ClientEntity {
   partnerName?: string;
   partnerPaymentEnabled?: boolean;
   partnerSoftwareCharges?: number;
+  partnerWhatsappPerMessageCharges?: number;
+  partnerWhatsappPerMonthCharges?: number;
   partnerWhatsappCharges?: number;
   partnerChatbotCharges?: number;
   partnerTotalPayment?: number;

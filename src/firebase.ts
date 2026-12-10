@@ -39,6 +39,7 @@ import {
   DeletedHistoryItem,
   ExpenseItem,
   GeneratedReceiptItem,
+  InvoiceEditableDocument,
   InvoiceTheme,
   PartnerItem,
   PaymentQrCodeItem,
@@ -756,6 +757,14 @@ export function subscribeToWorkspaceRealtime(
             data.partnerSoftwareCharges !== undefined
               ? Number(data.partnerSoftwareCharges) || 0
               : partnerRec?.partnerSoftwareCharges,
+          partnerWhatsappPerMessageCharges:
+            data.partnerWhatsappPerMessageCharges !== undefined
+              ? Number(data.partnerWhatsappPerMessageCharges) || 0
+              : partnerRec?.partnerWhatsappPerMessageCharges,
+          partnerWhatsappPerMonthCharges:
+            data.partnerWhatsappPerMonthCharges !== undefined
+              ? Number(data.partnerWhatsappPerMonthCharges) || 0
+              : partnerRec?.partnerWhatsappPerMonthCharges,
           partnerWhatsappCharges:
             data.partnerWhatsappCharges !== undefined
               ? Number(data.partnerWhatsappCharges) || 0
@@ -1022,6 +1031,14 @@ export async function loadOrBootstrapWorkspace(
           data.partnerSoftwareCharges !== undefined
             ? Number(data.partnerSoftwareCharges) || 0
             : partnerRec?.partnerSoftwareCharges,
+        partnerWhatsappPerMessageCharges:
+          data.partnerWhatsappPerMessageCharges !== undefined
+            ? Number(data.partnerWhatsappPerMessageCharges) || 0
+            : partnerRec?.partnerWhatsappPerMessageCharges,
+        partnerWhatsappPerMonthCharges:
+          data.partnerWhatsappPerMonthCharges !== undefined
+            ? Number(data.partnerWhatsappPerMonthCharges) || 0
+            : partnerRec?.partnerWhatsappPerMonthCharges,
         partnerWhatsappCharges:
           data.partnerWhatsappCharges !== undefined
             ? Number(data.partnerWhatsappCharges) || 0
@@ -1261,6 +1278,8 @@ export async function syncClientToFirestore(
         partnerName: clampString(client.partnerName, 120, ''),
         partnerPaymentEnabled: Boolean(client.partnerPaymentEnabled),
         partnerSoftwareCharges: Math.max(0, Number(client.partnerSoftwareCharges) || 0),
+        partnerWhatsappPerMessageCharges: Math.max(0, Number(client.partnerWhatsappPerMessageCharges) || 0),
+        partnerWhatsappPerMonthCharges: Math.max(0, Number(client.partnerWhatsappPerMonthCharges) || 0),
         partnerWhatsappCharges: Math.max(0, Number(client.partnerWhatsappCharges) || 0),
         partnerChatbotCharges: Math.max(0, Number(client.partnerChatbotCharges) || 0),
         partnerTotalPayment: Math.max(0, Number(client.partnerTotalPayment) || 0),
@@ -1293,6 +1312,8 @@ export async function syncClientToFirestore(
         partnerName: clampString(client.partnerName, 120, ''),
         partnerPaymentEnabled: Boolean(client.partnerPaymentEnabled),
         partnerSoftwareCharges: Math.max(0, Number(client.partnerSoftwareCharges) || 0),
+        partnerWhatsappPerMessageCharges: Math.max(0, Number(client.partnerWhatsappPerMessageCharges) || 0),
+        partnerWhatsappPerMonthCharges: Math.max(0, Number(client.partnerWhatsappPerMonthCharges) || 0),
         partnerWhatsappCharges: Math.max(0, Number(client.partnerWhatsappCharges) || 0),
         partnerChatbotCharges: Math.max(0, Number(client.partnerChatbotCharges) || 0),
         partnerTotalPayment: Math.max(0, Number(client.partnerTotalPayment) || 0),
@@ -1594,3 +1615,207 @@ export async function loadAccountsFromFirestore(
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+export async function syncPublicInvoiceToFirestore(
+  userId: string,
+  shareId: string,
+  docData: InvoiceEditableDocument,
+  currency = 'Rs.'
+): Promise<void> {
+  const cleanUid = sanitizeId(userId);
+  const cleanShareId = sanitizeId(shareId);
+  if (cleanShareId.length < 12) {
+    throw new Error('Share ID must be at least 12 characters long.');
+  }
+  const path = `publicInvoices/${cleanShareId}`;
+  const ref = doc(db, 'publicInvoices', cleanShareId);
+
+  const allowedThemes: InvoiceTheme[] = [
+    'royal-blue',
+    'emerald-executive',
+    'midnight-slate',
+  ];
+  const safeTheme: InvoiceTheme = allowedThemes.includes(docData.theme)
+    ? docData.theme
+    : 'royal-blue';
+
+  const safeStatus =
+    docData.status === 'Paid' ||
+    docData.status === 'Partially Paid' ||
+    docData.status === 'Unpaid'
+      ? docData.status
+      : 'Unpaid';
+
+  const rawQrCodes =
+    docData.qrCodes && docData.qrCodes.length > 0
+      ? docData.qrCodes
+      : docData.qrCodeDataUrl
+      ? [
+          {
+            id: 'qr-primary',
+            label: docData.qrLabel || 'Scan to Pay',
+            dataUrl: docData.qrCodeDataUrl,
+          },
+        ]
+      : [];
+
+  const sanitizedQrCodes = rawQrCodes.slice(0, 12).map((qr, idx) =>
+    stripUndefinedDeep({
+      id: clampString(qr.id, 60, `qr-${idx + 1}`),
+      label: clampString(qr.label || qr.bankName, 80, 'Scan to Pay'),
+      bankName: clampString(qr.bankName || qr.label, 80, ''),
+      accountTitle: clampString(qr.accountTitle, 80, ''),
+      accountNumber: clampString(qr.accountNumber, 80, ''),
+      dataUrl:
+        typeof qr.dataUrl === 'string' &&
+        qr.dataUrl.startsWith('data:image/') &&
+        qr.dataUrl.length <= 160000
+          ? qr.dataUrl
+          : '',
+    })
+  );
+
+  const sanitizedPayments = Array.isArray(docData.payments)
+    ? docData.payments.slice(-20).map((tx, idx) =>
+        stripUndefinedDeep({
+          id: clampString(tx.id, 60, `tx-${idx + 1}`),
+          date: clampString(tx.date, 40, ''),
+          time: clampString(tx.time, 30, ''),
+          day: clampString(tx.day, 20, ''),
+          amount: Number(tx.amount) || 0,
+          method: tx.method || 'Bank Transfer',
+          bankName: clampString(tx.bankName, 80, ''),
+          note: clampString(tx.note, 200, ''),
+          billingMonth: clampString(
+            tx.billingMonth || docData.billingMonth,
+            40,
+            'Billing Month'
+          ),
+        })
+      )
+    : [];
+
+  const safeLogoDataUrl =
+    typeof docData.logoDataUrl === 'string' &&
+    docData.logoDataUrl.startsWith('data:image/') &&
+    docData.logoDataUrl !== DEFAULT_BRAND_LOGO_DATA_URL &&
+    docData.logoDataUrl.length <= 180000
+      ? docData.logoDataUrl
+      : undefined;
+
+  const whatsappBillingType =
+    docData.whatsappBillingType === 'per_month' ? 'per_month' : 'per_message';
+
+  const basePayload = stripUndefinedDeep({
+    ownerId: cleanUid,
+    clientId: clampString(docData.clientId, 128, ''),
+    headerTitle: clampString(docData.headerTitle, 80, 'INVOICE'),
+    headerNote: clampString(docData.headerNote, 240, ''),
+    invoiceNumber: clampString(docData.invoiceNumber, 60, 'INV-001'),
+    invoiceDate: clampString(docData.invoiceDate, 60, docData.billingMonth || 'Issue Date'),
+    dueDate: clampString(docData.dueDate, 60, docData.billingMonth || 'Due Date'),
+    billingMonth: clampString(docData.billingMonth, 40, getCurrentMonthLabel()),
+    companyName: clampString(docData.companyName, 120, 'InvoicePro'),
+    companyTagline: clampString(docData.companyTagline, 200, ''),
+    companyPhone: clampString(docData.companyPhone, 40, ''),
+    companyWebsite: clampString(docData.companyWebsite, 120, ''),
+    clientName: clampString(docData.clientName, 120, 'Client'),
+    softwareLabel: clampString(docData.softwareLabel, 80, 'Software Charges'),
+    softwareCharges: Number(docData.softwareCharges) || 0,
+    whatsappLabel: clampString(docData.whatsappLabel, 120, 'WhatsApp Charges'),
+    whatsappBillingType,
+    whatsappRate: Math.max(0, Number(docData.whatsappRate) || 0),
+    whatsappMessages: Math.max(0, Number(docData.whatsappMessages) || 0),
+    whatsappCharges: Number(docData.whatsappCharges) || 0,
+    chatbotLabel: clampString(docData.chatbotLabel, 80, 'Chatbot Charges'),
+    chatbotCharges: Number(docData.chatbotCharges) || 0,
+    previousDuesLabel: clampString(docData.previousDuesLabel, 80, 'Previous Dues'),
+    previousDues: Number(docData.previousDues) || 0,
+    amountPaid: Number(docData.amountPaid) || 0,
+    currency: clampString(currency, 10, 'Rs.'),
+    invoiceNote: clampString(docData.invoiceNote, 500, ''),
+    footerThankYou: clampString(
+      docData.footerThankYou,
+      200,
+      'Thank you for your business & trust!'
+    ),
+    footerTerms: clampString(docData.footerTerms, 300, ''),
+    qrLabel: clampString(docData.qrLabel, 80, 'Scan to Pay'),
+    showQrCode: docData.showQrCode !== false,
+    theme: safeTheme,
+    status: safeStatus,
+    logoDataUrl: safeLogoDataUrl,
+    qrCodes: sanitizedQrCodes,
+    payments: sanitizedPayments,
+  });
+
+  try {
+    await setDoc(ref, {
+      ...basePayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchPublicInvoiceById(
+  shareId: string
+): Promise<{ doc: InvoiceEditableDocument; currency: string } | null> {
+  const cleanShareId = sanitizeId(shareId);
+  if (cleanShareId.length < 12) return null;
+  const path = `publicInvoices/${cleanShareId}`;
+  try {
+    const snap = await getDoc(doc(db, 'publicInvoices', cleanShareId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      currency: typeof data.currency === 'string' && data.currency ? data.currency : 'Rs.',
+      doc: {
+        id: cleanShareId,
+        clientId: data.clientId || '',
+        headerTitle: data.headerTitle || 'INVOICE',
+        headerNote: data.headerNote || '',
+        invoiceNumber: data.invoiceNumber || 'INV-001',
+        invoiceDate: data.invoiceDate || '',
+        dueDate: data.dueDate || '',
+        billingMonth: data.billingMonth || '',
+        companyName: data.companyName || 'InvoicePro',
+        companyTagline: data.companyTagline || '',
+        companyPhone: data.companyPhone || '',
+        companyEmail: '',
+        companyWebsite: data.companyWebsite || '',
+        clientName: data.clientName || 'Client',
+        clientAddress: '',
+        clientPhone: '',
+        softwareLabel: data.softwareLabel || 'Software Charges',
+        softwareCharges: Number(data.softwareCharges) || 0,
+        whatsappLabel: data.whatsappLabel || 'WhatsApp Charges',
+        whatsappBillingType:
+          data.whatsappBillingType === 'per_month' ? 'per_month' : 'per_message',
+        whatsappRate: Number(data.whatsappRate) || 0,
+        whatsappMessages: Number(data.whatsappMessages) || 0,
+        whatsappCharges: Number(data.whatsappCharges) || 0,
+        chatbotLabel: data.chatbotLabel || 'Chatbot Charges',
+        chatbotCharges: Number(data.chatbotCharges) || 0,
+        previousDuesLabel: data.previousDuesLabel || 'Previous Dues',
+        previousDues: Number(data.previousDues) || 0,
+        amountPaid: Number(data.amountPaid) || 0,
+        invoiceNote: data.invoiceNote || '',
+        footerThankYou: data.footerThankYou || 'Thank you for your business & trust!',
+        footerTerms: data.footerTerms || '',
+        qrLabel: data.qrLabel || 'Scan to Pay',
+        showQrCode: data.showQrCode !== false,
+        logoDataUrl: data.logoDataUrl || undefined,
+        qrCodes: Array.isArray(data.qrCodes) ? data.qrCodes : [],
+        theme: (data.theme as InvoiceTheme) || 'royal-blue',
+        status: data.status || 'Unpaid',
+        payments: Array.isArray(data.payments) ? data.payments : [],
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+

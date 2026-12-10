@@ -74,7 +74,7 @@ service cloud.firestore {
           'whatsappEnabled', 'whatsappBillingType', 'whatsappRate', 'whatsappMessages', 'whatsappCharges',
           'chatbotEnabled', 'chatbotCharges',
           'ownerName', 'partnerId', 'partnerName', 'partnerPaymentEnabled',
-          'partnerSoftwareCharges', 'partnerWhatsappCharges', 'partnerChatbotCharges',
+          'partnerSoftwareCharges', 'partnerWhatsappPerMessageCharges', 'partnerWhatsappPerMonthCharges', 'partnerWhatsappCharges', 'partnerChatbotCharges',
           'partnerTotalPayment', 'partnerNote', 'startMonth',
           'monthlyRecords', 'createdAt', 'updatedAt'
         ]) &&
@@ -98,6 +98,8 @@ service cloud.firestore {
         (!('partnerName' in data) || (data.partnerName is string && data.partnerName.size() <= 120)) &&
         (!('partnerPaymentEnabled' in data) || data.partnerPaymentEnabled is bool) &&
         (!('partnerSoftwareCharges' in data) || (data.partnerSoftwareCharges is number && data.partnerSoftwareCharges >= 0)) &&
+        (!('partnerWhatsappPerMessageCharges' in data) || (data.partnerWhatsappPerMessageCharges is number && data.partnerWhatsappPerMessageCharges >= 0)) &&
+        (!('partnerWhatsappPerMonthCharges' in data) || (data.partnerWhatsappPerMonthCharges is number && data.partnerWhatsappPerMonthCharges >= 0)) &&
         (!('partnerWhatsappCharges' in data) || (data.partnerWhatsappCharges is number && data.partnerWhatsappCharges >= 0)) &&
         (!('partnerChatbotCharges' in data) || (data.partnerChatbotCharges is number && data.partnerChatbotCharges >= 0)) &&
         (!('partnerTotalPayment' in data) || (data.partnerTotalPayment is number && data.partnerTotalPayment >= 0)) &&
@@ -171,7 +173,95 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPublicInvoice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'headerTitle', 'invoiceNumber', 'invoiceDate', 'dueDate', 'billingMonth',
+          'companyName', 'clientName',
+          'softwareLabel', 'softwareCharges',
+          'whatsappLabel', 'whatsappRate', 'whatsappMessages', 'whatsappCharges',
+          'chatbotLabel', 'chatbotCharges',
+          'previousDuesLabel', 'previousDues', 'amountPaid',
+          'currency', 'showQrCode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'clientId', 'headerTitle', 'headerNote', 'invoiceNumber', 'invoiceDate', 'dueDate', 'billingMonth',
+          'companyName', 'companyTagline', 'companyPhone', 'companyWebsite', 'clientName',
+          'softwareLabel', 'softwareCharges',
+          'whatsappLabel', 'whatsappBillingType', 'whatsappRate', 'whatsappMessages', 'whatsappCharges',
+          'chatbotLabel', 'chatbotCharges',
+          'previousDuesLabel', 'previousDues', 'amountPaid',
+          'currency', 'invoiceNote', 'footerThankYou', 'footerTerms', 'qrLabel', 'showQrCode',
+          'theme', 'status', 'logoDataUrl', 'qrCodes', 'payments',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_-]+$') &&
+        data.ownerId == request.auth.uid &&
+        (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128)) &&
+        data.headerTitle is string && data.headerTitle.size() >= 1 && data.headerTitle.size() <= 80 &&
+        (!('headerNote' in data) || (data.headerNote is string && data.headerNote.size() <= 240)) &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 60 &&
+        data.invoiceDate is string && data.invoiceDate.size() >= 1 && data.invoiceDate.size() <= 60 &&
+        data.dueDate is string && data.dueDate.size() >= 1 && data.dueDate.size() <= 60 &&
+        data.billingMonth is string && data.billingMonth.size() >= 1 && data.billingMonth.size() <= 40 &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+        (!('companyTagline' in data) || (data.companyTagline is string && data.companyTagline.size() <= 200)) &&
+        (!('companyPhone' in data) || (data.companyPhone is string && data.companyPhone.size() <= 40)) &&
+        (!('companyWebsite' in data) || (data.companyWebsite is string && data.companyWebsite.size() <= 120)) &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+        data.softwareLabel is string && data.softwareLabel.size() >= 1 && data.softwareLabel.size() <= 80 &&
+        data.softwareCharges is number &&
+        data.whatsappLabel is string && data.whatsappLabel.size() >= 1 && data.whatsappLabel.size() <= 120 &&
+        (!('whatsappBillingType' in data) || (data.whatsappBillingType is string && data.whatsappBillingType in ['per_message', 'per_month'])) &&
+        data.whatsappRate is number && data.whatsappRate >= 0 &&
+        data.whatsappMessages is number && data.whatsappMessages >= 0 &&
+        data.whatsappCharges is number &&
+        data.chatbotLabel is string && data.chatbotLabel.size() >= 1 && data.chatbotLabel.size() <= 80 &&
+        data.chatbotCharges is number &&
+        data.previousDuesLabel is string && data.previousDuesLabel.size() >= 1 && data.previousDuesLabel.size() <= 80 &&
+        data.previousDues is number &&
+        data.amountPaid is number &&
+        data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10 &&
+        (!('invoiceNote' in data) || (data.invoiceNote is string && data.invoiceNote.size() <= 500)) &&
+        (!('footerThankYou' in data) || (data.footerThankYou is string && data.footerThankYou.size() <= 200)) &&
+        (!('footerTerms' in data) || (data.footerTerms is string && data.footerTerms.size() <= 300)) &&
+        (!('qrLabel' in data) || (data.qrLabel is string && data.qrLabel.size() <= 80)) &&
+        data.showQrCode is bool &&
+        (!('theme' in data) || (data.theme is string && data.theme in ['royal-blue', 'emerald-executive', 'midnight-slate'])) &&
+        (!('status' in data) || (data.status is string && data.status in ['Paid', 'Partially Paid', 'Unpaid'])) &&
+        (!('logoDataUrl' in data) || (data.logoDataUrl is string && data.logoDataUrl.size() <= 200000)) &&
+        (!('qrCodes' in data) || (data.qrCodes is list && data.qrCodes.size() <= 12 && (data.qrCodes.size() == 0 || data.qrCodes[0] is map))) &&
+        (!('payments' in data) || (data.payments is list && data.payments.size() <= 20 && (data.payments.size() == 0 || data.payments[0] is map))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
+    match /publicInvoices/{shareId} {
+      // Public single-doc read only by exact unguessable share token; list/scraping strictly denied
+      allow get: if isValidId(shareId) && shareId.size() >= 12;
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(shareId) &&
+        shareId.size() >= 12 &&
+        isValidPublicInvoice(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidPublicInvoice(incoming()) &&
+        isValidId(shareId) &&
+        shareId.size() >= 12 &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isVerified() &&
+        isValidId(shareId) &&
+        existing().ownerId == request.auth.uid;
+    }
+
     match /workspaces/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if isSignedIn() && request.auth.uid == userId && existing().ownerId == request.auth.uid;
@@ -229,7 +319,7 @@ service cloud.firestore {
               'whatsappEnabled', 'whatsappBillingType', 'whatsappRate', 'whatsappMessages', 'whatsappCharges',
               'chatbotEnabled', 'chatbotCharges',
               'ownerName', 'partnerId', 'partnerName', 'partnerPaymentEnabled',
-              'partnerSoftwareCharges', 'partnerWhatsappCharges', 'partnerChatbotCharges',
+              'partnerSoftwareCharges', 'partnerWhatsappPerMessageCharges', 'partnerWhatsappPerMonthCharges', 'partnerWhatsappCharges', 'partnerChatbotCharges',
               'partnerTotalPayment', 'partnerNote', 'startMonth',
               'monthlyRecords', 'updatedAt'
             ])

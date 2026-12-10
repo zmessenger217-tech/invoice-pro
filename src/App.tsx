@@ -28,6 +28,7 @@ import { ClientBillingViews } from './components/ClientBillingViews';
 import { FinanceAndSettingsViews } from './components/FinanceAndSettingsViews';
 import { InvoiceLogView } from './components/InvoiceLogView';
 import { InvoicePreviewAndEditor } from './components/InvoicePreviewAndEditor';
+import { PublicInvoicePdfViewer } from './components/PublicInvoicePdfViewer';
 import { SchoolChargesAndPartnerListView } from './components/SchoolChargesAndPartnerListView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import {
@@ -45,6 +46,7 @@ import {
   INITIAL_PARTNERS,
   isClientInvoiceGenerated,
   parseMonthLabel,
+  syncPartnerWhatsappSplitForMonth,
 } from './data/initialData';
 import {
   auth,
@@ -84,8 +86,8 @@ import {
 import {
   buildEditableInvoiceFromClient,
   downloadInvoicePdfWithClientName,
-  prepareWhatsAppPdfShare,
   printInvoiceDocument,
+  sendInvoicePdfAndTextViaWhatsApp,
 } from './utils/invoicePdf';
 import {
   DEFAULT_BRAND_LOGO_DATA_URL,
@@ -98,7 +100,7 @@ function getAccountStorageKey(uid: string): string {
   return `invoicepro_workspace_uid_${uid}`;
 }
 
-export default function App() {
+function AuthenticatedApp() {
   // Always start on the Login / Sign Up flow first as requested
   const [authScreenMode, setAuthScreenMode] =
     useState<AuthScreenMode>('login');
@@ -672,13 +674,21 @@ export default function App() {
       };
 
       const isPerMessageOnly = billingType === 'per_message';
+      const partnerSplit = syncPartnerWhatsappSplitForMonth(
+        currentRec,
+        target,
+        billingType,
+        whatsappCharges,
+        softwareCharges,
+        chatbotCharges
+      );
       updatedClientForSync = {
         ...target,
         softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
         whatsappEnabled: whatsappCharges > 0 ? true : target.whatsappEnabled,
         whatsappBillingType: isPerMessageOnly ? target.whatsappBillingType : billingType,
         whatsappRate: isPerMessageOnly ? target.whatsappRate : Math.max(0, whatsappRate),
-        whatsappMessages: isPerMessageOnly ? target.whatsappMessages : Math.max(0, whatsappMessages),
+        whatsappMessages: 0,
         whatsappCharges: isPerMessageOnly ? target.whatsappCharges : Math.max(0, whatsappCharges),
         chatbotCharges: chatbotCharges >= 0 ? chatbotCharges : target.chatbotCharges,
         monthlyRecords: {
@@ -697,6 +707,7 @@ export default function App() {
             amountPaid,
             remainingDues,
             status,
+            ...partnerSplit,
             invoiceNote: effectiveNextDoc.invoiceNote ?? '',
           },
         },
@@ -1050,20 +1061,8 @@ export default function App() {
             const isLinked =
               isExplicitlyThisPartner ||
               (isAbdulSattar && !isExplicitlyOtherPartner);
-            if (!isLinked) return 0;
-            const sw = Number(
-              rec.partnerSoftwareCharges ?? c.partnerSoftwareCharges ?? 0
-            );
-            const wa = Number(
-              rec.partnerWhatsappCharges ?? c.partnerWhatsappCharges ?? 0
-            );
-            const cb = Number(
-              rec.partnerChatbotCharges ?? c.partnerChatbotCharges ?? 0
-            );
-            const tot = Number(
-              rec.partnerTotalPayment ?? c.partnerTotalPayment ?? 0
-            );
-            return tot > 0 ? tot : sw + wa + cb;
+            if (!isLinked || rec.partnerPaymentEnabled === false) return 0;
+            return Math.max(0, Number(rec.partnerTotalPayment) || 0);
           })
           .reduce((s, val) => s + val, 0);
         const payout =
@@ -1313,6 +1312,14 @@ export default function App() {
         : 'Unpaid';
 
     const isPerMessageOnly = billingType === 'per_message';
+    const partnerSplit = syncPartnerWhatsappSplitForMonth(
+      currentRec,
+      target,
+      billingType,
+      whatsappCharges,
+      softwareCharges,
+      chatbotCharges
+    );
     const updatedClient: ClientEntity = {
       ...target,
       name: docData.clientName || target.name,
@@ -1321,7 +1328,7 @@ export default function App() {
       softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
       whatsappBillingType: isPerMessageOnly ? target.whatsappBillingType : billingType,
       whatsappRate: isPerMessageOnly ? target.whatsappRate : Math.max(0, whatsappRate),
-      whatsappMessages: isPerMessageOnly ? target.whatsappMessages : Math.max(0, whatsappMessages),
+      whatsappMessages: 0,
       whatsappCharges: isPerMessageOnly ? target.whatsappCharges : Math.max(0, whatsappCharges),
       chatbotCharges: chatbotCharges >= 0 ? chatbotCharges : target.chatbotCharges,
       monthlyRecords: {
@@ -1345,6 +1352,7 @@ export default function App() {
           amountPaid,
           remainingDues,
           status,
+          ...partnerSplit,
           invoiceNumber: docData.invoiceNumber || currentRec.invoiceNumber,
           invoiceDate: docData.invoiceDate || currentRec.invoiceDate,
           dueDate: docData.dueDate || currentRec.dueDate,
@@ -1627,6 +1635,15 @@ export default function App() {
       bankName: bankName,
     };
 
+    const partnerSplit = syncPartnerWhatsappSplitForMonth(
+      currentRec,
+      target,
+      billingType,
+      whatsappCharges,
+      softwareCharges,
+      chatbotCharges
+    );
+
     updatedRecords[month] = {
       ...currentRec,
       softwareCharges,
@@ -1640,6 +1657,7 @@ export default function App() {
       amountPaid: newTotalPaid,
       remainingDues: newRemaining,
       status: newStatus,
+      ...partnerSplit,
       payments:
         amountPaidNow !== 0
           ? [newPaymentTx, ...(currentRec.payments || [])]
@@ -1690,11 +1708,7 @@ export default function App() {
         : billingType === 'per_month'
         ? 0
         : Math.max(0, whatsappRate),
-      whatsappMessages: isPerMessageOnly
-        ? target.whatsappMessages
-        : billingType === 'per_month'
-        ? 0
-        : Math.max(0, whatsappMessages),
+      whatsappMessages: 0,
       whatsappCharges: isPerMessageOnly
         ? target.whatsappCharges
         : Math.max(0, whatsappCharges),
@@ -1973,6 +1987,14 @@ export default function App() {
         : 'Unpaid';
 
     const isPerMessageOnly = billingType === 'per_message';
+    const partnerSplit = syncPartnerWhatsappSplitForMonth(
+      currentRec,
+      target,
+      billingType,
+      whatsappCharges,
+      softwareCharges,
+      chatbotCharges
+    );
     const updatedClient: ClientEntity = {
       ...target,
       softwareCharges: softwareCharges >= 0 ? softwareCharges : target.softwareCharges,
@@ -1982,11 +2004,7 @@ export default function App() {
         : billingType === 'per_month'
         ? 0
         : Math.max(0, whatsappRate),
-      whatsappMessages: isPerMessageOnly
-        ? target.whatsappMessages
-        : billingType === 'per_month'
-        ? 0
-        : Math.max(0, whatsappMessages),
+      whatsappMessages: 0,
       whatsappCharges: isPerMessageOnly
         ? target.whatsappCharges
         : Math.max(0, whatsappCharges),
@@ -2007,6 +2025,7 @@ export default function App() {
           totalAmount,
           remainingDues,
           status,
+          ...partnerSplit,
         },
       },
     };
@@ -2109,27 +2128,26 @@ export default function App() {
       const client = targets[i];
       const currentRec = getOrComputeMonthlyRecord(client, month);
       const clientBillingType =
-        client.whatsappBillingType ||
         currentRec.whatsappBillingType ||
+        client.whatsappBillingType ||
         'per_message';
 
-      const softwareCharges = client.softwareEnabled
-        ? Number(client.softwareCharges) || 0
-        : Number(currentRec.softwareCharges) || 0;
-      const whatsappRate = client.whatsappEnabled
-        ? Number(client.whatsappRate) || 0
-        : Number(currentRec.whatsappRate) || 0;
-      const whatsappMessages = client.whatsappEnabled
-        ? Number(client.whatsappMessages) || 0
-        : Number(currentRec.whatsappMessages) || 0;
-      const whatsappCharges = client.whatsappEnabled
-        ? clientBillingType === 'per_month'
-          ? Number(client.whatsappCharges) || 0
-          : Math.round(whatsappRate * whatsappMessages)
-        : Number(currentRec.whatsappCharges) || 0;
-      const chatbotCharges = client.chatbotEnabled
-        ? Number(client.chatbotCharges) || 0
-        : Number(currentRec.chatbotCharges) || 0;
+      const softwareCharges = Number(currentRec.softwareCharges) || 0;
+      const whatsappRate = Number(currentRec.whatsappRate) || 0;
+      const whatsappMessages =
+        clientBillingType === 'per_month'
+          ? 0
+          : Number(currentRec.whatsappMessages) || 0;
+      const whatsappCharges = Number(currentRec.whatsappCharges) || 0;
+      const chatbotCharges = Number(currentRec.chatbotCharges) || 0;
+      const partnerSplit = syncPartnerWhatsappSplitForMonth(
+        currentRec,
+        client,
+        clientBillingType,
+        whatsappCharges,
+        softwareCharges,
+        chatbotCharges
+      );
 
       const currentMonthTotal =
         softwareCharges + whatsappCharges + chatbotCharges;
@@ -2146,12 +2164,6 @@ export default function App() {
 
       const updatedClient: ClientEntity = {
         ...client,
-        softwareCharges,
-        whatsappBillingType: clientBillingType,
-        whatsappRate,
-        whatsappMessages,
-        whatsappCharges,
-        chatbotCharges,
         monthlyRecords: {
           ...client.monthlyRecords,
           [month]: {
@@ -2160,7 +2172,7 @@ export default function App() {
             invoiceGeneratedAt: new Date().toISOString(),
             softwareCharges,
             whatsappBillingType: clientBillingType,
-            whatsappRate,
+            whatsappRate: clientBillingType === 'per_month' ? 0 : whatsappRate,
             whatsappMessages,
             whatsappCharges,
             chatbotCharges,
@@ -2168,6 +2180,7 @@ export default function App() {
             totalAmount,
             remainingDues,
             status,
+            ...partnerSplit,
           },
         },
       };
@@ -2252,6 +2265,14 @@ export default function App() {
     if (!target) return;
 
     const currentRec = getOrComputeMonthlyRecord(target, month);
+    const partnerSplit = syncPartnerWhatsappSplitForMonth(
+      currentRec,
+      target,
+      currentRec.whatsappBillingType || target.whatsappBillingType || 'per_message',
+      0,
+      0,
+      0
+    );
     const updatedClient: ClientEntity = {
       ...target,
       monthlyRecords: {
@@ -2269,6 +2290,7 @@ export default function App() {
           amountPaid: 0,
           remainingDues: currentRec.previousDues,
           status: currentRec.previousDues === 0 ? 'Paid' : 'Unpaid',
+          ...partnerSplit,
           payments: [],
         },
       },
@@ -2326,6 +2348,14 @@ export default function App() {
       const target = clients.find((c) => c.id === clientId);
       if (target) {
         const currentRec = getOrComputeMonthlyRecord(target, month);
+        const partnerSplit = syncPartnerWhatsappSplitForMonth(
+          currentRec,
+          target,
+          currentRec.whatsappBillingType || target.whatsappBillingType || 'per_message',
+          0,
+          0,
+          0
+        );
         updatedClient = {
           ...target,
           monthlyRecords: {
@@ -2343,6 +2373,7 @@ export default function App() {
               amountPaid: 0,
               remainingDues: currentRec.previousDues,
               status: currentRec.previousDues === 0 ? 'Paid' : 'Unpaid',
+              ...partnerSplit,
               payments: [],
             },
           },
@@ -2657,20 +2688,13 @@ export default function App() {
         const isExplicitlyOther =
           Boolean(explicitPartnerId && explicitPartnerId !== partnerId) &&
           partners.some((other) => other.id === explicitPartnerId);
-        if (!isExplicitlyThis && !(isAbdulSattar && !isExplicitlyOther)) {
+        if (
+          (!isExplicitlyThis && !(isAbdulSattar && !isExplicitlyOther)) ||
+          r.partnerPaymentEnabled === false
+        ) {
           return 0;
         }
-        const sw = Number(
-          r.partnerSoftwareCharges ?? c.partnerSoftwareCharges ?? 0
-        );
-        const wa = Number(
-          r.partnerWhatsappCharges ?? c.partnerWhatsappCharges ?? 0
-        );
-        const cb = Number(
-          r.partnerChatbotCharges ?? c.partnerChatbotCharges ?? 0
-        );
-        const tot = Number(r.partnerTotalPayment ?? c.partnerTotalPayment ?? 0);
-        return tot > 0 ? tot : sw + wa + cb;
+        return Math.max(0, Number(r.partnerTotalPayment) || 0);
       })
       .reduce((sum, val) => sum + val, 0);
     const payoutAmount =
@@ -2843,20 +2867,13 @@ export default function App() {
         const isExplicitlyOther =
           Boolean(explicitPartnerId && explicitPartnerId !== partnerId) &&
           partners.some((other) => other.id === explicitPartnerId);
-        if (!isExplicitlyThis && !(isAbdulSattar && !isExplicitlyOther)) {
+        if (
+          (!isExplicitlyThis && !(isAbdulSattar && !isExplicitlyOther)) ||
+          r.partnerPaymentEnabled === false
+        ) {
           return 0;
         }
-        const sw = Number(
-          r.partnerSoftwareCharges ?? c.partnerSoftwareCharges ?? 0
-        );
-        const wa = Number(
-          r.partnerWhatsappCharges ?? c.partnerWhatsappCharges ?? 0
-        );
-        const cb = Number(
-          r.partnerChatbotCharges ?? c.partnerChatbotCharges ?? 0
-        );
-        const tot = Number(r.partnerTotalPayment ?? c.partnerTotalPayment ?? 0);
-        return tot > 0 ? tot : sw + wa + cb;
+        return Math.max(0, Number(r.partnerTotalPayment) || 0);
       })
       .reduce((sum, val) => sum + val, 0);
     const finalPayout = schoolsCut > 0 ? schoolsCut : target.monthlyPayment;
@@ -3127,19 +3144,11 @@ export default function App() {
     setSelectedMonth(month);
     const docData = buildEditableInvoiceFromClient(company, client, month);
     setInvoiceDoc(docData);
-    const res = await prepareWhatsAppPdfShare(
+    await sendInvoicePdfAndTextViaWhatsApp(
       docData,
-      company.currency || 'Rs.'
+      company.currency || 'Rs.',
+      { allowFallbackOpenOnNotAllowed: true }
     );
-    if (!res.sharedNatively) {
-      const link = document.createElement('a');
-      link.href = res.whatsappUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    }
   };
 
   // Render Auth / Onboarding Flow first
@@ -3809,3 +3818,21 @@ export default function App() {
     </div>
   );
 }
+
+export default function App() {
+  const params =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search)
+      : null;
+  const shareId = params?.get('invoice')?.trim() || null;
+  const encodedData = params?.get('invoiceData')?.trim() || null;
+
+  if (shareId || encodedData) {
+    return (
+      <PublicInvoicePdfViewer shareId={shareId} encodedData={encodedData} />
+    );
+  }
+
+  return <AuthenticatedApp />;
+}
+

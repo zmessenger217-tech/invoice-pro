@@ -188,6 +188,14 @@
           "type": "number",
           "description": "Partner software cut amount."
         },
+        "partnerWhatsappPerMessageCharges": {
+          "type": "number",
+          "description": "Partner WhatsApp per-message cut amount."
+        },
+        "partnerWhatsappPerMonthCharges": {
+          "type": "number",
+          "description": "Partner WhatsApp per-month cut amount."
+        },
         "partnerWhatsappCharges": {
           "type": "number",
           "description": "Partner WhatsApp cut amount."
@@ -447,6 +455,242 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicInvoice": {
+      "title": "PublicInvoice",
+      "description": "Shareable invoice snapshot accessed via unguessable share token link to render and download the PDF invoice.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the workspace owner who created the invoice share link.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "description": "Optional client ID reference.",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "headerTitle": {
+          "type": "string",
+          "description": "Invoice header title.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "headerNote": {
+          "type": "string",
+          "description": "Optional invoice header subtitle.",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "description": "Invoice number string.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "invoiceDate": {
+          "type": "string",
+          "description": "Formatted issue date.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Formatted due date.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "billingMonth": {
+          "type": "string",
+          "description": "Billing month label.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Company display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "companyTagline": {
+          "type": "string",
+          "description": "Company tagline.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "companyPhone": {
+          "type": "string",
+          "description": "Company business contact phone.",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "companyWebsite": {
+          "type": "string",
+          "description": "Company website.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Billed institute or client name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "softwareLabel": {
+          "type": "string",
+          "description": "Software line item label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "softwareCharges": {
+          "type": "number",
+          "description": "Software charges amount."
+        },
+        "whatsappLabel": {
+          "type": "string",
+          "description": "WhatsApp line item label.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "whatsappBillingType": {
+          "type": "string",
+          "description": "WhatsApp billing type.",
+          "enum": ["per_message", "per_month"]
+        },
+        "whatsappRate": {
+          "type": "number",
+          "description": "WhatsApp per-message rate."
+        },
+        "whatsappMessages": {
+          "type": "number",
+          "description": "Number of WhatsApp messages."
+        },
+        "whatsappCharges": {
+          "type": "number",
+          "description": "Total WhatsApp charges."
+        },
+        "chatbotLabel": {
+          "type": "string",
+          "description": "Chatbot line item label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "chatbotCharges": {
+          "type": "number",
+          "description": "Chatbot charges amount."
+        },
+        "previousDuesLabel": {
+          "type": "string",
+          "description": "Previous dues label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "previousDues": {
+          "type": "number",
+          "description": "Previous dues carried forward."
+        },
+        "amountPaid": {
+          "type": "number",
+          "description": "Amount already paid."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Currency symbol/prefix.",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "invoiceNote": {
+          "type": "string",
+          "description": "Optional invoice note.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "footerThankYou": {
+          "type": "string",
+          "description": "Footer thank-you text.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "footerTerms": {
+          "type": "string",
+          "description": "Footer payment terms.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "qrLabel": {
+          "type": "string",
+          "description": "Default QR label.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "showQrCode": {
+          "type": "boolean",
+          "description": "Whether payment QR codes are shown on the PDF."
+        },
+        "theme": {
+          "type": "string",
+          "description": "Visual PDF theme.",
+          "enum": ["royal-blue", "emerald-executive", "midnight-slate"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Invoice payment status.",
+          "enum": ["Paid", "Partially Paid", "Unpaid"]
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "description": "Optional compressed company logo data URL.",
+          "minLength": 0,
+          "maxLength": 200000
+        },
+        "qrCodes": {
+          "type": "array",
+          "description": "Bounded payment QR code items shown on PDF footer."
+        },
+        "payments": {
+          "type": "array",
+          "description": "Bounded recent payment records shown on PDF."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "headerTitle",
+        "invoiceNumber",
+        "invoiceDate",
+        "dueDate",
+        "billingMonth",
+        "companyName",
+        "clientName",
+        "softwareLabel",
+        "softwareCharges",
+        "whatsappLabel",
+        "whatsappRate",
+        "whatsappMessages",
+        "whatsappCharges",
+        "chatbotLabel",
+        "chatbotCharges",
+        "previousDuesLabel",
+        "previousDues",
+        "amountPaid",
+        "currency",
+        "showQrCode",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -479,6 +723,12 @@
         "$ref": "#/entities/Account"
       },
       "description": "Bank and cash accounts configured within the user's workspace."
+    },
+    "/publicInvoices/{shareId}": {
+      "schema": {
+        "$ref": "#/entities/PublicInvoice"
+      },
+      "description": "Shareable invoice PDF snapshots keyed by unguessable share tokens."
     }
   }
 }

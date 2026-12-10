@@ -87,19 +87,42 @@ export const SchoolChargesAndPartnerListView: React.FC<
       const resolvedPartnerId = explicitPartnerId || defaultPartner?.id || '';
       const partnerObj =
         partners.find((p) => p.id === resolvedPartnerId) || defaultPartner;
-      const swCut = Number(rec.partnerSoftwareCharges ?? c.partnerSoftwareCharges ?? 0);
-      const waCut = Number(rec.partnerWhatsappCharges ?? c.partnerWhatsappCharges ?? 0);
-      const cbCut = Number(rec.partnerChatbotCharges ?? c.partnerChatbotCharges ?? 0);
-      const rawPartnerTotal = Number(
-        rec.partnerTotalPayment ?? c.partnerTotalPayment ?? 0
-      );
+      const swCut =
+        rec.partnerPaymentEnabled === false
+          ? 0
+          : Math.max(0, Number(rec.partnerSoftwareCharges ?? 0) || 0);
+      const waMsgCut =
+        rec.partnerPaymentEnabled === false
+          ? 0
+          : Math.max(0, Number(rec.partnerWhatsappPerMessageCharges ?? 0) || 0);
+      const waMonthCut =
+        rec.partnerPaymentEnabled === false
+          ? 0
+          : Math.max(0, Number(rec.partnerWhatsappPerMonthCharges ?? 0) || 0);
+      const waCut =
+        rec.partnerPaymentEnabled === false
+          ? 0
+          : Math.max(0, Number(rec.partnerWhatsappCharges ?? 0) || 0);
+      const cbCut =
+        rec.partnerPaymentEnabled === false
+          ? 0
+          : Math.max(0, Number(rec.partnerChatbotCharges ?? 0) || 0);
       const computedPartnerTotal =
-        rawPartnerTotal > 0 ? rawPartnerTotal : swCut + waCut + cbCut;
-      const hasPartner = computedPartnerTotal > 0;
+        rec.partnerPaymentEnabled === false
+          ? 0
+          : Math.max(
+              0,
+              Number(rec.partnerTotalPayment ?? swCut + waCut + cbCut) || 0
+            );
+      const hasPartner =
+        rec.partnerPaymentEnabled !== false &&
+        (computedPartnerTotal > 0 || Boolean(rec.partnerPaymentEnabled));
       const resolvedPartnerName =
         rec.partnerName || c.partnerName || partnerObj?.name || 'ABDUL SATTAR';
 
       const partnerSoftware = hasPartner ? swCut : 0;
+      const partnerWhatsappPerMessage = hasPartner ? waMsgCut : 0;
+      const partnerWhatsappPerMonth = hasPartner ? waMonthCut : 0;
       const partnerWhatsapp = hasPartner ? waCut : 0;
       const partnerChatbot = hasPartner ? cbCut : 0;
       const partnerTotal = hasPartner ? computedPartnerTotal : 0;
@@ -121,6 +144,8 @@ export const SchoolChargesAndPartnerListView: React.FC<
         partnerId: resolvedPartnerId,
         partnerName: resolvedPartnerName,
         partnerSoftware,
+        partnerWhatsappPerMessage,
+        partnerWhatsappPerMonth,
         partnerWhatsapp,
         partnerChatbot,
         partnerTotal,
@@ -256,21 +281,28 @@ export const SchoolChargesAndPartnerListView: React.FC<
         const isExplicitlyOtherPartner =
           Boolean(explicitPartnerId && explicitPartnerId !== p.id) &&
           partners.some((other) => other.id === explicitPartnerId);
-        const swPay = Number(
-          rec.partnerSoftwareCharges ?? c.partnerSoftwareCharges ?? 0
-        );
-        const waPay = Number(
-          rec.partnerWhatsappCharges ?? c.partnerWhatsappCharges ?? 0
-        );
-        const cbPay = Number(
-          rec.partnerChatbotCharges ?? c.partnerChatbotCharges ?? 0
-        );
-        const rawTotPay = Number(
-          rec.partnerTotalPayment ?? c.partnerTotalPayment ?? 0
-        );
-        const totalPay = rawTotPay > 0 ? rawTotPay : swPay + waPay + cbPay;
+        const swPay =
+          rec.partnerPaymentEnabled === false
+            ? 0
+            : Math.max(0, Number(rec.partnerSoftwareCharges ?? 0) || 0);
+        const waPay =
+          rec.partnerPaymentEnabled === false
+            ? 0
+            : Math.max(0, Number(rec.partnerWhatsappCharges ?? 0) || 0);
+        const cbPay =
+          rec.partnerPaymentEnabled === false
+            ? 0
+            : Math.max(0, Number(rec.partnerChatbotCharges ?? 0) || 0);
+        const totalPay =
+          rec.partnerPaymentEnabled === false
+            ? 0
+            : Math.max(
+                0,
+                Number(rec.partnerTotalPayment ?? swPay + waPay + cbPay) || 0
+              );
         const contributesToPartner =
-          totalPay > 0 || swPay > 0 || waPay > 0 || cbPay > 0;
+          rec.partnerPaymentEnabled !== false &&
+          (totalPay > 0 || swPay > 0 || waPay > 0 || cbPay > 0);
         const isLinked =
           contributesToPartner &&
           (isExplicitlyThisPartner ||
@@ -873,9 +905,18 @@ export const SchoolChargesAndPartnerListView: React.FC<
 
                     {/* WhatsApp Cut to Partner */}
                     <td className="py-3 px-3 text-right font-mono text-indigo-700 border border-slate-200 tabular-nums bg-indigo-50/10">
-                      {row.hasPartner
-                        ? formatCurrency(row.partnerWhatsapp, currency)
-                        : `${currency} 0`}
+                      {row.hasPartner ? (
+                        <div>
+                          <div>{formatCurrency(row.partnerWhatsapp, currency)}</div>
+                          {(row.partnerWhatsappPerMessage > 0 || row.partnerWhatsappPerMonth > 0) && (
+                            <div className="text-[9.5px] text-slate-400 font-sans">
+                              Msg: {formatCurrency(row.partnerWhatsappPerMessage, currency)} · Mo: {formatCurrency(row.partnerWhatsappPerMonth, currency)}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        `${currency} 0`
+                      )}
                     </td>
 
                     {/* Chatbot Cut to Partner */}

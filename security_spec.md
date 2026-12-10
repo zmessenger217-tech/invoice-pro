@@ -7,6 +7,7 @@
 3. **Strict Schema & Anti-Shadow-Field Invariant**: Every `create` operation enforces `data.keys().hasAll(...)` and `data.keys().hasOnly(...)` with exact field types, regex patterns, and `maxLength` bounds synced verbatim from `firebase-blueprint.json`.
 4. **Immutable Identity & Temporal Integrity Invariant**: `ownerId` and `createdAt` are immutable across all updates (`incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt`). `createdAt` on create and `updatedAt` on create/update must equal `request.time`.
 5. **Query Enforcer & Cost-Optimization Invariant**: All `allow list` rules verify `userId == request.auth.uid && resource.data.ownerId == request.auth.uid` without invoking `get()` or `exists()`.
+6. **Public Invoice Anti-Enumeration & PII Exclusion Invariant**: `/publicInvoices/{shareId}` allows `get` only when `shareId.size() >= 12` (matching `^[a-zA-Z0-9_-]+$`), strictly forbids `list` (`allow list: if false;`), omits all client PII (`clientPhone`, `clientAddress`, `clientOwnerName`, `companyEmail`), and restricts writes to the verified `ownerId`.
 
 ---
 
@@ -23,4 +24,5 @@
 9. **Payload 9 (Immortal Field Mutation on Update)**: User `user_A` attempts to update `Client` while mutating `createdAt` or `ownerId`. -> `PERMISSION_DENIED`
 10. **Payload 10 (Invalid Enum Injection)**: User `user_A` attempts to create an `Expense` with `category: "Crypto Speculation"` (not in enum). -> `PERMISSION_DENIED`
 11. **Payload 11 (Value Poisoning on Update)**: User `user_A` updates whitelisted key `monthlyPayment` on `Partner` with a string `"10000"` instead of a non-negative number. -> `PERMISSION_DENIED`
-12. **Payload 12 (Unauthorized List Scraping)**: User `user_B` attempts a `list` query on `/workspaces/user_A/clients`. -> `PERMISSION_DENIED`
+12. **Payload 12 (Unauthorized List Scraping)**: User `user_B` attempts a `list` query on `/workspaces/user_A/clients` or `/publicInvoices`. -> `PERMISSION_DENIED`
+
