@@ -24,6 +24,7 @@ export interface GeneratedReceiptItem {
   clientId: string;
   clientName: string;
   clientPhone?: string;
+  clientOwnerPhone?: string;
   invoiceNumber: string;
   month: string;
   invoiceDate: string;
@@ -181,6 +182,7 @@ export interface ClientEntity {
   address: string;
   phone: string;
   ownerName?: string;
+  ownerPhone?: string;
   enabled: boolean;
   createdAt: string;
   startMonth?: string; // Month from which this school/client starts using the software
@@ -274,6 +276,7 @@ export interface InvoiceEditableDocument {
   clientAddress: string;
   clientPhone: string;
   clientOwnerName?: string;
+  clientOwnerPhone?: string;
   softwareLabel: string;
   softwareCharges: number;
   whatsappLabel: string;

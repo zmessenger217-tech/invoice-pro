@@ -3835,4 +3835,3 @@ export default function App() {
 
   return <AuthenticatedApp />;
 }
-

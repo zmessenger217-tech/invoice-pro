@@ -732,6 +732,7 @@ export function subscribeToWorkspaceRealtime(
               : new Date().toISOString().split('T')[0]),
           startMonth: data.startMonth || undefined,
           ownerName: data.ownerName || undefined,
+          ownerPhone: data.ownerPhone || undefined,
           softwareEnabled: Boolean(data.softwareEnabled),
           softwareCharges: Number(data.softwareCharges) || 0,
           whatsappEnabled: Boolean(data.whatsappEnabled),
@@ -1006,6 +1007,7 @@ export async function loadOrBootstrapWorkspace(
             : new Date().toISOString().split('T')[0]),
         startMonth: data.startMonth || undefined,
         ownerName: data.ownerName || undefined,
+        ownerPhone: data.ownerPhone || undefined,
         softwareEnabled: Boolean(data.softwareEnabled),
         softwareCharges: Number(data.softwareCharges) || 0,
         whatsappEnabled: Boolean(data.whatsappEnabled),
@@ -1274,6 +1276,7 @@ export async function syncClientToFirestore(
         chatbotEnabled: Boolean(client.chatbotEnabled),
         chatbotCharges: Math.max(0, Number(client.chatbotCharges) || 0),
         ownerName: clampString(client.ownerName, 120, ''),
+        ownerPhone: clampString(client.ownerPhone, 40, ''),
         partnerId: clampString(client.partnerId, 128, ''),
         partnerName: clampString(client.partnerName, 120, ''),
         partnerPaymentEnabled: Boolean(client.partnerPaymentEnabled),
@@ -1308,6 +1311,7 @@ export async function syncClientToFirestore(
         chatbotEnabled: Boolean(client.chatbotEnabled),
         chatbotCharges: Math.max(0, Number(client.chatbotCharges) || 0),
         ownerName: clampString(client.ownerName, 120, ''),
+        ownerPhone: clampString(client.ownerPhone, 40, ''),
         partnerId: clampString(client.partnerId, 128, ''),
         partnerName: clampString(client.partnerName, 120, ''),
         partnerPaymentEnabled: Boolean(client.partnerPaymentEnabled),
@@ -1712,8 +1716,16 @@ export async function syncPublicInvoiceToFirestore(
     headerTitle: clampString(docData.headerTitle, 80, 'INVOICE'),
     headerNote: clampString(docData.headerNote, 240, ''),
     invoiceNumber: clampString(docData.invoiceNumber, 60, 'INV-001'),
-    invoiceDate: clampString(docData.invoiceDate, 60, docData.billingMonth || 'Issue Date'),
-    dueDate: clampString(docData.dueDate, 60, docData.billingMonth || 'Due Date'),
+    invoiceDate: clampString(
+      docData.invoiceDate,
+      60,
+      docData.billingMonth || 'Issue Date'
+    ),
+    dueDate: clampString(
+      docData.dueDate,
+      60,
+      docData.billingMonth || 'Due Date'
+    ),
     billingMonth: clampString(docData.billingMonth, 40, getCurrentMonthLabel()),
     companyName: clampString(docData.companyName, 120, 'InvoicePro'),
     companyTagline: clampString(docData.companyTagline, 200, ''),
@@ -1771,7 +1783,8 @@ export async function fetchPublicInvoiceById(
     if (!snap.exists()) return null;
     const data = snap.data();
     return {
-      currency: typeof data.currency === 'string' && data.currency ? data.currency : 'Rs.',
+      currency:
+        typeof data.currency === 'string' && data.currency ? data.currency : 'Rs.',
       doc: {
         id: cleanShareId,
         clientId: data.clientId || '',
@@ -1803,7 +1816,8 @@ export async function fetchPublicInvoiceById(
         previousDues: Number(data.previousDues) || 0,
         amountPaid: Number(data.amountPaid) || 0,
         invoiceNote: data.invoiceNote || '',
-        footerThankYou: data.footerThankYou || 'Thank you for your business & trust!',
+        footerThankYou:
+          data.footerThankYou || 'Thank you for your business & trust!',
         footerTerms: data.footerTerms || '',
         qrLabel: data.qrLabel || 'Scan to Pay',
         showQrCode: data.showQrCode !== false,
@@ -1818,4 +1832,3 @@ export async function fetchPublicInvoiceById(
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
-

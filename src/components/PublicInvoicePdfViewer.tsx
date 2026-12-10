@@ -47,7 +47,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
       setError(null);
 
       if (shareId) {
-        // 1. Check same-browser cache first for immediate render
         try {
           const cached = sessionStorage.getItem(`probill_public_inv_${shareId}`);
           if (cached) {
@@ -67,7 +66,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
           // ignore cache parse errors
         }
 
-        // 2. Fetch authoritative public invoice record from Firestore (works unauthenticated)
         try {
           const fetched = await fetchPublicInvoiceById(shareId);
           if (cancelled) return;
@@ -77,7 +75,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
             return;
           }
         } catch {
-          // If Firestore failed but cache already loaded, keep displaying cache
           if (!cancelled) {
             setInvoiceState((prev) => {
               if (!prev) {
@@ -216,7 +213,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
   return (
     <div className="min-h-screen bg-slate-100 py-5 px-3 sm:px-6">
       <div className="max-w-5xl mx-auto space-y-4">
-        {/* Top Action Toolbar */}
         <div className="bg-slate-900 text-white rounded-2xl p-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 shadow-md">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
@@ -274,7 +270,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
           </div>
         </div>
 
-        {/* Interactive Summary Card (Works identically on mobile & desktop) */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-4 border-b border-slate-100">
             <div className="md:col-span-2 space-y-1">
@@ -450,7 +445,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
             </div>
           </div>
 
-          {/* Payment QR Section if configured */}
           {docData.showQrCode !== false && qrCodes.length > 0 && (
             <div className="px-4 sm:px-6 pb-5 pt-1 border-t border-slate-100">
               <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 mt-3 mb-2.5">
@@ -492,7 +486,6 @@ export const PublicInvoicePdfViewer: React.FC<PublicInvoicePdfViewerProps> = ({
           )}
         </div>
 
-        {/* Embedded Native PDF Document Preview (Desktop & Tablet) */}
         {pdfBlobUrl && (
           <div className="hidden md:block bg-white rounded-2xl border border-slate-200 p-3 shadow-xs space-y-2">
             <div className="flex items-center justify-between px-2 text-xs text-slate-500">

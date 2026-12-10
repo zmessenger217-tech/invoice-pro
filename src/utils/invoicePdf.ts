@@ -380,7 +380,7 @@ export function buildEditableInvoiceFromClient(
     companyOwnerName: company.ownerName,
     clientName: client.name,
     clientAddress: client.address,
-    clientPhone: client.phone,
+    clientPhone: client.phone || client.ownerPhone || '',
     clientOwnerName: client.ownerName,
     softwareLabel,
     softwareCharges: rec.softwareCharges,
@@ -1597,7 +1597,6 @@ export function normalizePhoneForWhatsApp(
     }
   }
 
-  // Strip common trunk zero accidentally left after country code (e.g. +92 0300...)
   for (const cc of ['971', '966', '974', '965', '968', '973', '92', '91', '44', '61']) {
     if (digits.startsWith(`${cc}0`) && digits.length >= cc.length + 10) {
       digits = `${cc}${digits.slice(cc.length + 1)}`;
@@ -1609,8 +1608,8 @@ export function normalizePhoneForWhatsApp(
 }
 
 /**
- * Builds synchronous WhatsApp share link & message text for one invoice,
- * automatically including a direct link to open/download the PDF invoice.
+ * Builds synchronous WhatsApp share link & message text for one invoice
+ * (formatted invoice summary text only, without embedding a URL link).
  */
 export function buildWhatsAppInvoiceShareData(
   docData: InvoiceEditableDocument,
@@ -1628,9 +1627,9 @@ export function buildWhatsAppInvoiceShareData(
 } {
   const filename = getClientPdfFilename(docData);
   const resolvedPdfUrl =
-    options?.includePdfLink === false
-      ? ''
-      : options?.pdfUrl || getPreviewPublicInvoiceUrl(docData, currency);
+    options?.includePdfLink === true
+      ? options?.pdfUrl || getPreviewPublicInvoiceUrl(docData, currency)
+      : '';
 
   const currentMonthTotal =
     (Number(docData.softwareCharges) || 0) +
@@ -1690,11 +1689,7 @@ export function buildWhatsAppInvoiceShareData(
   }
 
   if (resolvedPdfUrl) {
-    lines.push(
-      ``,
-      `📄 *Open / Download PDF Invoice:*`,
-      resolvedPdfUrl
-    );
+    lines.push(``, `📄 *Open / Download PDF Invoice:*`, resolvedPdfUrl);
   }
 
   lines.push(``, `${docData.footerThankYou}`);
@@ -1758,13 +1753,12 @@ export function openWhatsAppUrlDirect(whatsappUrl: string): void {
 }
 
 /**
- * Synchronously syncs the public PDF link, downloads the invoice PDF, AND opens WhatsApp
- * directly to that person's entered phone number with the full invoice message & PDF link pre-filled.
+ * Downloads the invoice PDF AND opens WhatsApp directly to that school's entered phone number
+ * with the clean invoice summary message pre-filled (without any link in text).
  */
 export function triggerDesktopPdfAndWhatsAppSync(
   docData: InvoiceEditableDocument,
-  currency = 'Rs.',
-  options?: { pdfUrl?: string }
+  currency = 'Rs.'
 ): {
   filename: string;
   whatsappUrl: string;
@@ -1772,9 +1766,8 @@ export function triggerDesktopPdfAndWhatsAppSync(
   normalizedPhone: string;
   pdfUrl: string;
 } {
-  const pdfUrl = options?.pdfUrl || createAndSyncPublicInvoiceUrl(docData, currency);
-  const { filename, whatsappUrl, messageText, normalizedPhone } =
-    buildWhatsAppInvoiceShareData(docData, currency, { pdfUrl });
+  const { filename, whatsappUrl, messageText, normalizedPhone, pdfUrl } =
+    buildWhatsAppInvoiceShareData(docData, currency, { includePdfLink: false });
   try {
     downloadInvoicePdfWithClientName(docData, currency);
   } catch {
@@ -1805,7 +1798,7 @@ export interface WhatsAppPdfTextSendResult {
 }
 
 /**
- * Sends BOTH the generated PDF file and the formatted WhatsApp message text (including direct PDF link)
+ * Sends BOTH the generated PDF file and the formatted WhatsApp message text (without any link)
  * to the school's entered phone number.
  */
 export async function sendInvoicePdfAndTextViaWhatsApp(
@@ -1814,12 +1807,10 @@ export async function sendInvoicePdfAndTextViaWhatsApp(
   options?: {
     allowFallbackOpenOnNotAllowed?: boolean;
     preferSystemShareSheet?: boolean;
-    pdfUrl?: string;
   }
 ): Promise<WhatsAppPdfTextSendResult> {
-  const pdfUrl = options?.pdfUrl || createAndSyncPublicInvoiceUrl(docData, currency);
-  const { filename, whatsappUrl, messageText, normalizedPhone } =
-    buildWhatsAppInvoiceShareData(docData, currency, { pdfUrl });
+  const { filename, whatsappUrl, messageText, normalizedPhone, pdfUrl } =
+    buildWhatsAppInvoiceShareData(docData, currency, { includePdfLink: false });
 
   const shouldTrySystemShare =
     canSharePdfFilesNatively() &&
@@ -1872,7 +1863,7 @@ export async function sendInvoicePdfAndTextViaWhatsApp(
     }
   }
 
-  triggerDesktopPdfAndWhatsAppSync(docData, currency, { pdfUrl });
+  triggerDesktopPdfAndWhatsAppSync(docData, currency);
   return {
     status: 'downloaded_and_opened',
     filename,
@@ -1885,7 +1876,7 @@ export async function sendInvoicePdfAndTextViaWhatsApp(
 
 /**
  * Prepares WhatsApp invoice share targeting the school's entered phone number,
- * ensuring the public PDF invoice link is synced and included in messageText.
+ * with clean invoice summary text (no link) and optional PDF download/native file share.
  */
 export async function prepareWhatsAppPdfShare(
   docData: InvoiceEditableDocument,
@@ -1893,7 +1884,6 @@ export async function prepareWhatsAppPdfShare(
   options?: {
     downloadPdfIfNoNativeShare?: boolean;
     preferSystemShareSheet?: boolean;
-    pdfUrl?: string;
   }
 ): Promise<{
   filename: string;
@@ -1904,9 +1894,8 @@ export async function prepareWhatsAppPdfShare(
   sharedNatively: boolean;
   downloadedPdf?: boolean;
 }> {
-  const pdfUrl = options?.pdfUrl || createAndSyncPublicInvoiceUrl(docData, currency);
-  const { filename, whatsappUrl, messageText, normalizedPhone } =
-    buildWhatsAppInvoiceShareData(docData, currency, { pdfUrl });
+  const { filename, whatsappUrl, messageText, normalizedPhone, pdfUrl } =
+    buildWhatsAppInvoiceShareData(docData, currency, { includePdfLink: false });
 
   let sharedNatively = false;
   const shouldTrySystemShare =

@@ -73,7 +73,7 @@ service cloud.firestore {
           'softwareEnabled', 'softwareCharges',
           'whatsappEnabled', 'whatsappBillingType', 'whatsappRate', 'whatsappMessages', 'whatsappCharges',
           'chatbotEnabled', 'chatbotCharges',
-          'ownerName', 'partnerId', 'partnerName', 'partnerPaymentEnabled',
+          'ownerName', 'ownerPhone', 'partnerId', 'partnerName', 'partnerPaymentEnabled',
           'partnerSoftwareCharges', 'partnerWhatsappPerMessageCharges', 'partnerWhatsappPerMonthCharges', 'partnerWhatsappCharges', 'partnerChatbotCharges',
           'partnerTotalPayment', 'partnerNote', 'startMonth',
           'monthlyRecords', 'createdAt', 'updatedAt'
@@ -94,6 +94,7 @@ service cloud.firestore {
         data.chatbotEnabled is bool &&
         data.chatbotCharges is number && data.chatbotCharges >= 0 &&
         (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120)) &&
+        (!('ownerPhone' in data) || (data.ownerPhone is string && data.ownerPhone.size() <= 40)) &&
         (!('partnerId' in data) || (data.partnerId is string && data.partnerId.size() <= 128)) &&
         (!('partnerName' in data) || (data.partnerName is string && data.partnerName.size() <= 120)) &&
         (!('partnerPaymentEnabled' in data) || data.partnerPaymentEnabled is bool) &&
@@ -318,7 +319,7 @@ service cloud.firestore {
               'softwareEnabled', 'softwareCharges',
               'whatsappEnabled', 'whatsappBillingType', 'whatsappRate', 'whatsappMessages', 'whatsappCharges',
               'chatbotEnabled', 'chatbotCharges',
-              'ownerName', 'partnerId', 'partnerName', 'partnerPaymentEnabled',
+              'ownerName', 'ownerPhone', 'partnerId', 'partnerName', 'partnerPaymentEnabled',
               'partnerSoftwareCharges', 'partnerWhatsappPerMessageCharges', 'partnerWhatsappPerMonthCharges', 'partnerWhatsappCharges', 'partnerChatbotCharges',
               'partnerTotalPayment', 'partnerNote', 'startMonth',
               'monthlyRecords', 'updatedAt'

@@ -25,4 +25,3 @@
 10. **Payload 10 (Invalid Enum Injection)**: User `user_A` attempts to create an `Expense` with `category: "Crypto Speculation"` (not in enum). -> `PERMISSION_DENIED`
 11. **Payload 11 (Value Poisoning on Update)**: User `user_A` updates whitelisted key `monthlyPayment` on `Partner` with a string `"10000"` instead of a non-negative number. -> `PERMISSION_DENIED`
 12. **Payload 12 (Unauthorized List Scraping)**: User `user_B` attempts a `list` query on `/workspaces/user_A/clients` or `/publicInvoices`. -> `PERMISSION_DENIED`
-

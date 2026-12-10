@@ -6,13 +6,18 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   FileSpreadsheet,
   FileText,
   Laptop,
+  Mail,
   MessageCircle,
   Printer,
   Search,
+  Send,
+  Share2,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -30,8 +35,11 @@ import {
 } from '../types';
 import {
   buildWhatsAppInvoiceShareData,
+  buildWhatsAppPdfFile,
   canSharePdfFilesNatively,
   downloadInvoicePdfWithClientName,
+  normalizePhoneForWhatsApp,
+  openWhatsAppUrlDirect,
   printInvoiceDocument,
   sendInvoicePdfAndTextViaWhatsApp,
   triggerDesktopPdfAndWhatsAppSync,
@@ -95,12 +103,19 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
     doc: InvoiceEditableDocument;
     filename: string;
     whatsappUrl: string;
+    messageText: string;
     normalizedPhone: string;
-    pdfUrl: string;
+    status: string;
   } | null>(null);
-  const [missingPhoneItem, setMissingPhoneItem] =
-    useState<GeneratedReceiptItem | null>(null);
-  const [manualPhoneInput, setManualPhoneInput] = useState('');
+  const [sharePlatformModal, setSharePlatformModal] = useState<{
+    item: GeneratedReceiptItem;
+    enrichedDoc: InvoiceEditableDocument;
+    filename: string;
+    phone: string;
+    messageText: string;
+    nativeShareNotice?: string | null;
+  } | null>(null);
+  const [pdfTextCopied, setPdfTextCopied] = useState(false);
 
   const rawLogs: GeneratedReceiptItem[] = company.receiptLog || [];
   const currency = company.currency || 'Rs.';
@@ -171,102 +186,29 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
     item: GeneratedReceiptItem,
     overridePhone?: string
   ): InvoiceEditableDocument => {
-    const matchedClient =
-      clients.find((c) => c.id === item.clientId) ||
-      clients.find(
-        (c) =>
-          c.name.trim().toLowerCase() ===
-          (item.clientName || '').trim().toLowerCase()
-      );
+    const matchedClient = clients.find((c) => c.id === item.clientId);
     const resolvedClientName =
       matchedClient?.name || item.doc?.clientName || item.clientName || '';
     const resolvedClientPhone =
       overridePhone !== undefined
         ? overridePhone
-        : matchedClient?.phone || item.doc?.clientPhone || item.clientPhone || '';
+        : matchedClient?.phone ||
+          matchedClient?.ownerPhone ||
+          item.doc?.clientPhone ||
+          item.clientPhone ||
+          '';
     const resolvedClientAddress =
       matchedClient?.address || item.doc?.clientAddress || '';
-    const softwareCharges =
-      item.doc?.softwareCharges ?? Number(item.softwareCharges || 0);
-    const whatsappBillingType =
-      item.doc?.whatsappBillingType ||
-      item.whatsappBillingType ||
-      matchedClient?.whatsappBillingType ||
-      'per_message';
-    const whatsappRate =
-      item.doc?.whatsappRate ?? Number(item.whatsappRate || 0);
-    const whatsappMessages =
-      item.doc?.whatsappMessages ?? Number(item.whatsappMessages || 0);
-    const whatsappCharges =
-      item.doc?.whatsappCharges ?? Number(item.whatsappCharges || 0);
-    const chatbotCharges =
-      item.doc?.chatbotCharges ?? Number(item.chatbotCharges || 0);
-    const previousDues =
-      item.doc?.previousDues ?? Number(item.previousDues || 0);
-    const amountPaid = item.doc?.amountPaid ?? Number(item.amountPaid || 0);
-    const defaultWhatsappLabel =
-      whatsappBillingType === 'per_month' ||
-      (whatsappCharges > 0 && (whatsappRate === 0 || whatsappMessages === 0))
-        ? 'WhatsApp Charges'
-        : `WhatsApp Charges (${whatsappRate} × ${whatsappMessages.toLocaleString()})`;
-
     return {
       ...item.doc,
-      id: item.doc?.id || item.id,
-      clientId: item.doc?.clientId || item.clientId,
-      headerTitle:
-        item.doc?.headerTitle || company.invoiceHeaderTitle || 'INVOICE',
-      headerNote:
-        item.doc?.headerNote ??
-        company.invoiceHeaderNote ??
-        'Official Monthly Software & Communication Billing Statement',
-      invoiceNumber:
-        item.doc?.invoiceNumber || item.invoiceNumber || 'INV-001',
-      invoiceDate:
-        item.doc?.invoiceDate || item.invoiceDate || `05 ${item.month}`,
-      dueDate: item.doc?.dueDate || item.dueDate || `15 ${item.month}`,
-      billingMonth: item.doc?.billingMonth || item.month,
       clientName: resolvedClientName,
       clientPhone: resolvedClientPhone,
       clientAddress: resolvedClientAddress,
-      clientOwnerName:
-        matchedClient?.ownerName || item.doc?.clientOwnerName || '',
-      companyName:
-        item.doc?.companyName || company.name || 'Your Company Name',
+      companyName: item.doc?.companyName || company.name || 'Your Company Name',
       companyTagline: item.doc?.companyTagline || company.tagline,
       companyPhone: item.doc?.companyPhone || company.phone,
       companyEmail: item.doc?.companyEmail || company.email,
       companyWebsite: item.doc?.companyWebsite || company.website,
-      companyOwnerName: item.doc?.companyOwnerName || company.ownerName,
-      softwareLabel:
-        item.doc?.softwareLabel ||
-        company.defaultSoftwareLabel ||
-        'Software Charges',
-      softwareCharges,
-      whatsappLabel: item.doc?.whatsappLabel || defaultWhatsappLabel,
-      whatsappBillingType,
-      whatsappRate,
-      whatsappMessages,
-      whatsappCharges,
-      chatbotLabel:
-        item.doc?.chatbotLabel ||
-        company.defaultChatbotLabel ||
-        'Chatbot Charges',
-      chatbotCharges,
-      previousDuesLabel: item.doc?.previousDuesLabel || 'Previous Dues',
-      previousDues,
-      amountPaid,
-      footerThankYou:
-        item.doc?.footerThankYou ||
-        company.invoiceFooterThankYou ||
-        'Thank you for your business & trust!',
-      footerTerms:
-        item.doc?.footerTerms ??
-        company.invoiceFooterTerms ??
-        'Please remit payment by the due date via Bank Transfer or scan the QR code to pay online.',
-      qrLabel: item.doc?.qrLabel || company.qrLabel || 'Scan to Pay',
-      theme: item.doc?.theme || company.invoiceTheme || 'royal-blue',
-      status: item.doc?.status || item.status,
       logoDataUrl: resolveActiveLogoUrl(
         item.doc?.logoDataUrl || company.logoDataUrl
       ),
@@ -304,62 +246,178 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
     }
   };
 
-  const performDirectShare = (
-    item: GeneratedReceiptItem,
-    enrichedDoc: InvoiceEditableDocument
-  ) => {
-    const res = triggerDesktopPdfAndWhatsAppSync(enrichedDoc, currency);
-    setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
-    setLastShareAction({
-      item,
-      doc: enrichedDoc,
-      filename: res.filename,
-      whatsappUrl: res.whatsappUrl,
-      normalizedPhone: res.normalizedPhone,
-      pdfUrl: res.pdfUrl,
-    });
-    setToastMessage(
-      res.normalizedPhone
-        ? `Downloaded PDF (${res.filename}) & opened WhatsApp for ${enrichedDoc.clientName} (+${res.normalizedPhone}) with direct PDF link!`
-        : `Downloaded PDF (${res.filename}) & opened WhatsApp for ${enrichedDoc.clientName} with direct PDF link!`
+  const openSharePlatformModal = (item: GeneratedReceiptItem) => {
+    const enrichedDoc = getEnrichedDoc(item);
+    const { filename, messageText } = buildWhatsAppInvoiceShareData(
+      enrichedDoc,
+      currency,
+      { includePdfLink: false }
     );
-    setTimeout(() => setToastMessage(null), 5000);
+    setPdfTextCopied(false);
+    setSharePlatformModal({
+      item,
+      enrichedDoc,
+      filename,
+      phone: enrichedDoc.clientPhone || '',
+      messageText,
+      nativeShareNotice: null,
+    });
   };
 
   const handleWhatsApp = async (item: GeneratedReceiptItem) => {
-    const enrichedDoc = getEnrichedDoc(item);
-    const preview = buildWhatsAppInvoiceShareData(enrichedDoc, currency);
+    try {
+      const enriched = getEnrichedDoc(item);
+      const res = await sendInvoicePdfAndTextViaWhatsApp(enriched, currency, {
+        allowFallbackOpenOnNotAllowed: true,
+      });
+      if (res.status !== 'cancelled') {
+        setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
+        setLastShareAction({
+          item,
+          doc: enriched,
+          filename: res.filename,
+          whatsappUrl: res.whatsappUrl,
+          messageText: res.messageText,
+          normalizedPhone: res.normalizedPhone,
+          status: res.status,
+        });
+        setToastMessage(
+          res.status === 'shared_natively'
+            ? `Shared PDF + text for ${item.clientName}`
+            : `Downloaded PDF (${res.filename}) & opened WhatsApp for ${item.clientName}`
+        );
+        setTimeout(() => setToastMessage(null), 4500);
+      }
+    } catch {
+      onQuickWhatsAppInvoice(item.clientId, item.month);
+    }
+  };
 
-    if (preview.normalizedPhone) {
-      // Synchronous inside user click so PDF download + direct WhatsApp chat to that person's number both trigger cleanly
-      performDirectShare(item, enrichedDoc);
+  const handleSendViaPlatform = async (
+    platform: 'native' | 'whatsapp' | 'gmail' | 'email' | 'telegram'
+  ) => {
+    if (!sharePlatformModal) return;
+    const { item, enrichedDoc, phone, messageText, filename } =
+      sharePlatformModal;
+    const updatedDoc: InvoiceEditableDocument = {
+      ...enrichedDoc,
+      clientPhone: phone.trim(),
+    };
+    const subject = `Invoice #${item.invoiceNumber} - ${updatedDoc.clientName} (${item.month})`;
+
+    if (platform === 'native') {
+      if (canSharePdfFilesNatively()) {
+        try {
+          const pdfFile = buildWhatsAppPdfFile(updatedDoc, currency);
+          await navigator.share({
+            title: subject,
+            text: messageText,
+            files: [pdfFile],
+          });
+          setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
+          setToastMessage(
+            `Shared PDF (${filename}) + text for ${item.clientName}`
+          );
+          setTimeout(() => setToastMessage(null), 4500);
+          setSharePlatformModal(null);
+          return;
+        } catch (err: unknown) {
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: string }).name)
+              : '';
+          if (errName === 'AbortError') return;
+          setSharePlatformModal((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  nativeShareNotice:
+                    'Browser or preview window blocked the system share popup. Select WhatsApp, Gmail, Email, or Telegram below to download the PDF and open that platform tab with your text.',
+                }
+              : null
+          );
+          return;
+        }
+      }
+      setSharePlatformModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              nativeShareNotice:
+                'System share sheet is not available on this desktop browser. Select WhatsApp, Gmail, Email, or Telegram below to download the PDF and open that platform tab with your text.',
+            }
+          : null
+      );
       return;
     }
 
-    if (canSharePdfFilesNatively()) {
-      try {
-        const res = await sendInvoicePdfAndTextViaWhatsApp(
-          enrichedDoc,
-          currency,
-          { allowFallbackOpenOnNotAllowed: true }
-        );
-        if (res.status !== 'cancelled') {
-          setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
-          setToastMessage(
-            res.status === 'shared_natively'
-              ? `Shared PDF + text via WhatsApp for ${enrichedDoc.clientName}`
-              : `Downloaded PDF (${res.filename}) & opened WhatsApp for ${enrichedDoc.clientName}`
-          );
-          setTimeout(() => setToastMessage(null), 4000);
-        }
-        return;
-      } catch {
-        // Fall through to prompt
-      }
+    try {
+      downloadInvoicePdfWithClientName(updatedDoc, currency);
+    } catch {
+      // Continue opening selected platform tab even if download fails
     }
 
-    setManualPhoneInput(enrichedDoc.clientPhone || '');
-    setMissingPhoneItem(item);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(messageText).catch(() => {});
+      }
+    } catch {
+      // ignore clipboard errors
+    }
+
+    const normalizedPhone = normalizePhoneForWhatsApp(
+      phone.trim(),
+      updatedDoc.companyPhone,
+      currency
+    );
+
+    let targetUrl = '';
+    let platformLabel = '';
+    if (platform === 'whatsapp') {
+      targetUrl = normalizedPhone
+        ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(messageText)}`
+        : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+      platformLabel = normalizedPhone
+        ? `WhatsApp (+${normalizedPhone})`
+        : 'WhatsApp';
+    } else if (platform === 'gmail') {
+      targetUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
+        subject
+      )}&body=${encodeURIComponent(messageText)}`;
+      platformLabel = 'Gmail';
+    } else if (platform === 'email') {
+      targetUrl = `mailto:?subject=${encodeURIComponent(
+        subject
+      )}&body=${encodeURIComponent(messageText)}`;
+      platformLabel = 'Email App';
+    } else if (platform === 'telegram') {
+      targetUrl = `https://t.me/share/url?url=&text=${encodeURIComponent(
+        messageText
+      )}`;
+      platformLabel = 'Telegram';
+    }
+
+    if (targetUrl) {
+      openWhatsAppUrlDirect(targetUrl);
+    }
+
+    setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
+    if (platform === 'whatsapp') {
+      setLastShareAction({
+        item,
+        doc: updatedDoc,
+        filename,
+        whatsappUrl: targetUrl,
+        messageText,
+        normalizedPhone,
+        status: 'downloaded_and_opened',
+      });
+    }
+    setToastMessage(
+      `Downloaded PDF (${filename}) & opened ${platformLabel} tab with invoice text! Attach the downloaded PDF in ${platformLabel}.`
+    );
+    setTimeout(() => setToastMessage(null), 5500);
+    setSharePlatformModal(null);
   };
 
   const selectedLogs = filteredLogs.filter((item) =>
@@ -528,22 +586,22 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
       )}
 
       {lastShareAction && (
-        <div className="bg-emerald-50/90 border border-emerald-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-          <div className="text-xs text-emerald-950 space-y-0.5">
-            <div className="font-bold flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                Invoice PDF ({lastShareAction.filename}) ready for{' '}
-                {lastShareAction.doc.clientName}
+        <div className="bg-white border border-emerald-300 rounded-xl p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-slate-900">
+                WhatsApp PDF + Summary Ready for {lastShareAction.item.clientName}
                 {lastShareAction.normalizedPhone
                   ? ` (+${lastShareAction.normalizedPhone})`
                   : ''}
-              </span>
-            </div>
-            <div className="text-[11px] text-emerald-800">
-              Direct PDF link is included inside the WhatsApp message text so recipients can open &amp; download the invoice immediately.
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                PDF <strong className="text-slate-700">{lastShareAction.filename}</strong> downloaded &amp; invoice summary pre-filled (no link in text). Attach the PDF in the WhatsApp chat.
+              </div>
             </div>
           </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <a
               href={lastShareAction.whatsappUrl}
@@ -551,72 +609,49 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
               rel="noopener noreferrer"
               className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg inline-flex items-center gap-1.5"
             >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span>
-                Open WhatsApp
-                {lastShareAction.normalizedPhone
-                  ? ` (+${lastShareAction.normalizedPhone})`
-                  : ''}
-              </span>
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Open WhatsApp</span>
             </a>
-            {lastShareAction.pdfUrl && (
-              <>
-                <a
-                  href={lastShareAction.pdfUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded-lg inline-flex items-center gap-1"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Open PDF Link</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(lastShareAction.pdfUrl);
-                    setToastMessage('Copied direct PDF invoice link to clipboard!');
-                    setTimeout(() => setToastMessage(null), 3000);
-                  }}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy PDF Link</span>
-                </button>
-              </>
+
+            {canSharePdfFilesNatively() && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const pdfFile = buildWhatsAppPdfFile(
+                      lastShareAction.doc,
+                      currency
+                    );
+                    await navigator.share({
+                      title: `${lastShareAction.doc.clientName} - Invoice ${lastShareAction.doc.invoiceNumber}`,
+                      text: lastShareAction.messageText,
+                      files: [pdfFile],
+                    });
+                  } catch {
+                    // user dismissed share sheet
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Attach PDF File</span>
+              </button>
             )}
+
             <button
               type="button"
-              onClick={() =>
-                downloadInvoicePdfWithClientName(lastShareAction.doc, currency)
-              }
-              className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded-lg inline-flex items-center gap-1"
+              onClick={() => handleDownload(lastShareAction.item)}
+              className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" />
               <span>PDF</span>
             </button>
-            {canSharePdfFilesNatively() && (
-              <button
-                type="button"
-                onClick={() =>
-                  void sendInvoicePdfAndTextViaWhatsApp(
-                    lastShareAction.doc,
-                    currency,
-                    {
-                      preferSystemShareSheet: true,
-                      allowFallbackOpenOnNotAllowed: true,
-                    }
-                  )
-                }
-                className="px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 rounded-lg"
-              >
-                Attach PDF Sheet
-              </button>
-            )}
+
             <button
               type="button"
               onClick={() => setLastShareAction(null)}
-              className="p-1 text-emerald-700 hover:text-emerald-950 rounded"
-              aria-label="Dismiss share banner"
+              className="p-1 text-slate-400 hover:text-slate-600 rounded"
+              title="Close"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1008,18 +1043,11 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => void handleWhatsApp(item)}
-                            title={(() => {
-                              const resolved = getEnrichedDoc(item);
-                              const { normalizedPhone } =
-                                buildWhatsAppInvoiceShareData(resolved, currency);
-                              return normalizedPhone
-                                ? `Share PDF + Text on WhatsApp (+${normalizedPhone})`
-                                : 'Share PDF + Text on WhatsApp';
-                            })()}
-                            className="px-2.5 py-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors inline-flex items-center gap-1 text-[11px] font-semibold"
+                            onClick={() => openSharePlatformModal(item)}
+                            title="Choose platform to send invoice PDF and text"
+                            className="px-2.5 py-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors inline-flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap"
                           >
-                            <MessageCircle className="w-3.5 h-3.5" />
+                            <Share2 className="w-3.5 h-3.5" />
                             <span>Share</span>
                           </button>
 
@@ -1284,6 +1312,15 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        onClick={() => openSharePlatformModal(item)}
+                        className="px-2.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center gap-1"
+                        title="Choose platform to send PDF + text"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleWhatsApp(item)}
                         className={`px-3 py-2 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 ${
                           isSent
@@ -1292,7 +1329,7 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
                         }`}
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                        <span>{isSent ? 'Resend' : 'Send WhatsApp'}</span>
+                        <span>{isSent ? 'Resend' : 'WhatsApp'}</span>
                       </button>
                       <button
                         type="button"
@@ -1336,84 +1373,278 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
           </div>
         </div>
       )}
-      {/* Enter WhatsApp Number Modal (only when invoice's school has no phone saved) */}
-      {missingPhoneItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Enter Recipient WhatsApp Number
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  No phone number is saved for{' '}
-                  <strong className="text-slate-800">
-                    {missingPhoneItem.clientName}
-                  </strong>
-                  . Enter their WhatsApp number to send the PDF + invoice message directly.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMissingPhoneItem(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const docWithPhone = getEnrichedDoc(
-                  missingPhoneItem,
-                  manualPhoneInput.trim()
-                );
-                const targetItem = missingPhoneItem;
-                setMissingPhoneItem(null);
-                performDirectShare(targetItem, docWithPhone);
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  WhatsApp Phone Number
-                </label>
-                <input
-                  type="text"
-                  autoFocus
-                  value={manualPhoneInput}
-                  onChange={(e) => setManualPhoneInput(e.target.value)}
-                  placeholder="e.g. 0300-1234567 or +92 300 1234567"
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:border-emerald-600 focus:outline-none"
-                />
+      {/* Share Invoice — Select Platform Tab / Modal (PDF File + Text Only) */}
+      {sharePlatformModal && (() => {
+        const cleanNormalized = normalizePhoneForWhatsApp(
+          sharePlatformModal.phone.trim(),
+          sharePlatformModal.enrichedDoc.companyPhone,
+          currency
+        );
+        const supportsNativeShare = canSharePdfFilesNatively();
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-start justify-between pb-3 border-b border-slate-200">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <Share2 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Select Platform to Send Invoice
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {sharePlatformModal.enrichedDoc.clientName} · Invoice #
+                      {sharePlatformModal.item.invoiceNumber} (
+                      {sharePlatformModal.item.month})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSharePlatformModal(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-1">
+              {/* PDF Attachment Strip */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span className="font-mono font-semibold text-slate-800 truncate">
+                    {sharePlatformModal.filename}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
-                    const docNoPhone = getEnrichedDoc(missingPhoneItem, '');
-                    const targetItem = missingPhoneItem;
-                    setMissingPhoneItem(null);
-                    performDirectShare(targetItem, docNoPhone);
+                    downloadInvoicePdfWithClientName(
+                      sharePlatformModal.enrichedDoc,
+                      currency
+                    );
+                    setToastMessage(
+                      `Downloaded PDF (${sharePlatformModal.filename})`
+                    );
+                    setTimeout(() => setToastMessage(null), 3500);
                   }}
-                  className="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                  className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center gap-1"
                 >
-                  Open Without Number
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg inline-flex items-center gap-1.5"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Send PDF + WhatsApp</span>
+                  <Download className="w-3 h-3" />
+                  <span>Download PDF</span>
                 </button>
               </div>
-            </form>
+
+              {sharePlatformModal.nativeShareNotice && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  {sharePlatformModal.nativeShareNotice}
+                </div>
+              )}
+
+              {/* Platform Selection Grid */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Choose Platform (Sends PDF File + Summary Text Only)
+                </label>
+
+                {supportsNativeShare && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSendViaPlatform('native')}
+                    className="w-full p-3 rounded-xl border-2 border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-left flex items-center justify-between gap-3 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                        <Smartphone className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">
+                          All Device Apps (Share Sheet — PDF + Text)
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          Opens your device share menu to send the PDF file &amp; text directly
+                        </div>
+                      </div>
+                    </div>
+                    <ExternalLink className="w-4 h-4 text-blue-600 shrink-0" />
+                  </button>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleSendViaPlatform('whatsapp')}
+                    className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100 text-left flex items-center gap-2.5 transition-colors"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <MessageCircle className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">
+                        WhatsApp
+                      </div>
+                      <div className="text-[10px] text-emerald-800 truncate">
+                        {cleanNormalized
+                          ? `+${cleanNormalized}`
+                          : 'Pick contact in app'}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSendViaPlatform('gmail')}
+                    className="p-3 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100 text-left flex items-center gap-2.5 transition-colors"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                      <Mail className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">
+                        Gmail
+                      </div>
+                      <div className="text-[10px] text-rose-800 truncate">
+                        Opens compose tab
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSendViaPlatform('email')}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left flex items-center gap-2.5 transition-colors"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-slate-700 text-white flex items-center justify-center shrink-0">
+                      <Mail className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">
+                        Email App
+                      </div>
+                      <div className="text-[10px] text-slate-600 truncate">
+                        Default mail client
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSendViaPlatform('telegram')}
+                    className="p-3 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-100 text-left flex items-center gap-2.5 transition-colors"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+                      <Send className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900">
+                        Telegram
+                      </div>
+                      <div className="text-[10px] text-sky-800 truncate">
+                        Opens share tab
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional WhatsApp Number Override */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    WhatsApp Number (Optional — clear to choose contact)
+                  </label>
+                  {sharePlatformModal.phone && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSharePlatformModal((prev) =>
+                          prev ? { ...prev, phone: '' } : null
+                        )
+                      }
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="tel"
+                    value={sharePlatformModal.phone}
+                    onChange={(e) =>
+                      setSharePlatformModal((prev) =>
+                        prev ? { ...prev, phone: e.target.value } : null
+                      )
+                    }
+                    placeholder="Saved number or leave blank to pick recipient"
+                    className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 focus:border-emerald-600 focus:outline-none font-mono"
+                  />
+                  {cleanNormalized && (
+                    <span className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-mono font-semibold shrink-0">
+                      +{cleanNormalized}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Editable Invoice Summary Text (No Link) */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Invoice Message Text (Summary Only)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(
+                        sharePlatformModal.messageText
+                      );
+                      setPdfTextCopied(true);
+                      setTimeout(() => setPdfTextCopied(false), 2000);
+                    }}
+                    className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
+                  >
+                    {pdfTextCopied ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span className="text-emerald-700">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Text</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <textarea
+                  rows={6}
+                  value={sharePlatformModal.messageText}
+                  onChange={(e) =>
+                    setSharePlatformModal((prev) =>
+                      prev ? { ...prev, messageText: e.target.value } : null
+                    )
+                  }
+                  className="w-full p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono leading-relaxed border border-slate-700 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setSharePlatformModal(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

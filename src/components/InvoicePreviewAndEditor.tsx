@@ -102,7 +102,6 @@ export const InvoicePreviewAndEditor: React.FC<
     whatsappUrl: string;
     messageText: string;
     normalizedPhone: string;
-    pdfUrl: string;
   } | null>(null);
   const [copiedText, setCopiedText] = useState(false);
 
@@ -288,12 +287,11 @@ export const InvoicePreviewAndEditor: React.FC<
       whatsappUrl: res.whatsappUrl,
       messageText: res.messageText,
       normalizedPhone: res.normalizedPhone,
-      pdfUrl: res.pdfUrl,
     });
     setToastMessage(
       res.normalizedPhone
-        ? `PDF downloaded & WhatsApp chat ready for +${res.normalizedPhone} with direct PDF link!`
-        : 'Invoice ready to send on WhatsApp with direct PDF link!'
+        ? `PDF downloaded & WhatsApp chat ready for +${res.normalizedPhone}!`
+        : 'Invoice ready to send on WhatsApp with PDF downloaded!'
     );
     setTimeout(() => setToastMessage(null), 4500);
   };
@@ -1675,7 +1673,7 @@ export const InvoicePreviewAndEditor: React.FC<
                     Share Invoice via WhatsApp
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Send directly to WhatsApp without downloading a file
+                    Attach the downloaded PDF file and send the invoice summary on WhatsApp
                   </p>
                 </div>
               </div>
@@ -1730,32 +1728,6 @@ export const InvoicePreviewAndEditor: React.FC<
                   {whatsappModal.filename}
                 </span>
               </div>
-              {whatsappModal.pdfUrl && (
-                <div className="flex items-center justify-between gap-2 text-slate-500 pt-1 border-t border-slate-200/70">
-                  <span className="shrink-0">Direct PDF Link:</span>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <a
-                      href={whatsappModal.pdfUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-mono text-[11px] text-blue-600 hover:underline truncate"
-                    >
-                      {whatsappModal.pdfUrl}
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(whatsappModal.pdfUrl);
-                        setToastMessage('Copied direct PDF link!');
-                        setTimeout(() => setToastMessage(null), 2500);
-                      }}
-                      className="shrink-0 px-2 py-0.5 text-[10px] font-semibold bg-white border border-slate-200 rounded hover:bg-slate-100 text-slate-700"
-                    >
-                      Copy Link
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
 
             <div>
