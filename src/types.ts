@@ -315,6 +315,7 @@ export type ActiveNavTab =
   | 'partners'
   | 'accounts'
   | 'finance-report'
+  | 'reports-analytics'
   | 'enable-disable'
   | 'settings';
 

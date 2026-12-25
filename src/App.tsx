@@ -17,6 +17,7 @@ import {
   Settings,
   ToggleLeft,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
   Wallet,
@@ -29,6 +30,7 @@ import { FinanceAndSettingsViews } from './components/FinanceAndSettingsViews';
 import { InvoiceLogView } from './components/InvoiceLogView';
 import { InvoicePreviewAndEditor } from './components/InvoicePreviewAndEditor';
 import { PublicInvoicePdfViewer } from './components/PublicInvoicePdfViewer';
+import { ReportsAndAnalyticsView } from './components/ReportsAndAnalyticsView';
 import { SchoolChargesAndPartnerListView } from './components/SchoolChargesAndPartnerListView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallModal';
 import {
@@ -3268,6 +3270,7 @@ function AuthenticatedApp() {
     { id: 'expenses', label: 'Expenses', icon: Receipt },
     { id: 'partners', label: 'Partners', icon: Users },
     { id: 'finance-report', label: 'Finance Report', icon: BarChart3 },
+    { id: 'reports-analytics', label: 'Reports & Analytics', icon: TrendingUp },
     {
       id: 'enable-disable',
       label: `Enable / Disable ${term.singular}`,
@@ -3687,6 +3690,18 @@ function AuthenticatedApp() {
               onRestoreDeletedItem={handleRestoreDeletedItem}
               onClearDeletedItem={handleClearDeletedItem}
               onRestoreOrphanPartner={handleRestoreOrphanPartner}
+            />
+          )}
+
+          {activeTab === 'reports-analytics' && (
+            <ReportsAndAnalyticsView
+              company={company}
+              term={term}
+              clients={clients}
+              expenses={activeExpenses}
+              partners={partners}
+              selectedMonth={selectedMonth}
+              setSelectedMonth={setSelectedMonth}
             />
           )}
 
