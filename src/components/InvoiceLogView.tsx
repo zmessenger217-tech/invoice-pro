@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   FileText,
   Laptop,
-  Mail,
   MessageCircle,
   Printer,
   Search,
@@ -38,8 +37,6 @@ import {
   buildWhatsAppPdfFile,
   canSharePdfFilesNatively,
   downloadInvoicePdfWithClientName,
-  normalizePhoneForWhatsApp,
-  openWhatsAppUrlDirect,
   printInvoiceDocument,
   sendInvoicePdfAndTextViaWhatsApp,
   triggerDesktopPdfAndWhatsAppSync,
@@ -196,6 +193,7 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
           matchedClient?.ownerPhone ||
           item.doc?.clientPhone ||
           item.clientPhone ||
+          item.clientOwnerPhone ||
           '';
     const resolvedClientAddress =
       matchedClient?.address || item.doc?.clientAddress || '';
@@ -293,131 +291,54 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
     }
   };
 
-  const handleSendViaPlatform = async (
-    platform: 'native' | 'whatsapp' | 'gmail' | 'email' | 'telegram'
-  ) => {
+  const handleNativeShareInvoice = async () => {
     if (!sharePlatformModal) return;
-    const { item, enrichedDoc, phone, messageText, filename } =
-      sharePlatformModal;
-    const updatedDoc: InvoiceEditableDocument = {
-      ...enrichedDoc,
-      clientPhone: phone.trim(),
-    };
-    const subject = `Invoice #${item.invoiceNumber} - ${updatedDoc.clientName} (${item.month})`;
+    const { item, enrichedDoc, messageText, filename } = sharePlatformModal;
+    const subject = `Invoice #${item.invoiceNumber} - ${enrichedDoc.clientName} (${item.month})`;
 
-    if (platform === 'native') {
-      if (canSharePdfFilesNatively()) {
-        try {
-          const pdfFile = buildWhatsAppPdfFile(updatedDoc, currency);
-          await navigator.share({
-            title: subject,
-            text: messageText,
-            files: [pdfFile],
-          });
-          setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
-          setToastMessage(
-            `Shared PDF (${filename}) + text for ${item.clientName}`
-          );
-          setTimeout(() => setToastMessage(null), 4500);
-          setSharePlatformModal(null);
-          return;
-        } catch (err: unknown) {
-          const errName =
-            err && typeof err === 'object' && 'name' in err
-              ? String((err as { name?: string }).name)
-              : '';
-          if (errName === 'AbortError') return;
-          setSharePlatformModal((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  nativeShareNotice:
-                    'Browser or preview window blocked the system share popup. Select WhatsApp, Gmail, Email, or Telegram below to download the PDF and open that platform tab with your text.',
-                }
-              : null
-          );
-          return;
-        }
+    if (canSharePdfFilesNatively()) {
+      try {
+        const pdfFile = buildWhatsAppPdfFile(enrichedDoc, currency);
+        await navigator.share({
+          title: subject,
+          text: messageText,
+          files: [pdfFile],
+        });
+        setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
+        setToastMessage(
+          `Shared PDF (${filename}) + text for ${item.clientName}`
+        );
+        setTimeout(() => setToastMessage(null), 4500);
+        setSharePlatformModal(null);
+        return;
+      } catch (err: unknown) {
+        const errName =
+          err && typeof err === 'object' && 'name' in err
+            ? String((err as { name?: string }).name)
+            : '';
+        if (errName === 'AbortError') return;
+        setSharePlatformModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                nativeShareNotice:
+                  'Browser or preview window blocked the system share popup. You can download the PDF and copy the invoice text below.',
+              }
+            : null
+        );
+        return;
       }
-      setSharePlatformModal((prev) =>
-        prev
-          ? {
-              ...prev,
-              nativeShareNotice:
-                'System share sheet is not available on this desktop browser. Select WhatsApp, Gmail, Email, or Telegram below to download the PDF and open that platform tab with your text.',
-            }
-          : null
-      );
-      return;
     }
 
-    try {
-      downloadInvoicePdfWithClientName(updatedDoc, currency);
-    } catch {
-      // Continue opening selected platform tab even if download fails
-    }
-
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(messageText).catch(() => {});
-      }
-    } catch {
-      // ignore clipboard errors
-    }
-
-    const normalizedPhone = normalizePhoneForWhatsApp(
-      phone.trim(),
-      updatedDoc.companyPhone,
-      currency
+    setSharePlatformModal((prev) =>
+      prev
+        ? {
+            ...prev,
+            nativeShareNotice:
+              'System share sheet is not available on this browser. You can download the PDF and copy the invoice text below.',
+          }
+        : null
     );
-
-    let targetUrl = '';
-    let platformLabel = '';
-    if (platform === 'whatsapp') {
-      targetUrl = normalizedPhone
-        ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(messageText)}`
-        : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
-      platformLabel = normalizedPhone
-        ? `WhatsApp (+${normalizedPhone})`
-        : 'WhatsApp';
-    } else if (platform === 'gmail') {
-      targetUrl = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(
-        subject
-      )}&body=${encodeURIComponent(messageText)}`;
-      platformLabel = 'Gmail';
-    } else if (platform === 'email') {
-      targetUrl = `mailto:?subject=${encodeURIComponent(
-        subject
-      )}&body=${encodeURIComponent(messageText)}`;
-      platformLabel = 'Email App';
-    } else if (platform === 'telegram') {
-      targetUrl = `https://t.me/share/url?url=&text=${encodeURIComponent(
-        messageText
-      )}`;
-      platformLabel = 'Telegram';
-    }
-
-    if (targetUrl) {
-      openWhatsAppUrlDirect(targetUrl);
-    }
-
-    setBulkSentMap((prev) => ({ ...prev, [item.id]: true }));
-    if (platform === 'whatsapp') {
-      setLastShareAction({
-        item,
-        doc: updatedDoc,
-        filename,
-        whatsappUrl: targetUrl,
-        messageText,
-        normalizedPhone,
-        status: 'downloaded_and_opened',
-      });
-    }
-    setToastMessage(
-      `Downloaded PDF (${filename}) & opened ${platformLabel} tab with invoice text! Attach the downloaded PDF in ${platformLabel}.`
-    );
-    setTimeout(() => setToastMessage(null), 5500);
-    setSharePlatformModal(null);
   };
 
   const selectedLogs = filteredLogs.filter((item) =>
@@ -1374,15 +1295,8 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
         </div>
       )}
 
-      {/* Share Invoice — Select Platform Tab / Modal (PDF File + Text Only) */}
+      {/* Share Invoice Modal (Device Share Sheet — PDF File + Summary Text Only) */}
       {sharePlatformModal && (() => {
-        const cleanNormalized = normalizePhoneForWhatsApp(
-          sharePlatformModal.phone.trim(),
-          sharePlatformModal.enrichedDoc.companyPhone,
-          currency
-        );
-        const supportsNativeShare = canSharePdfFilesNatively();
-
         return (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
             <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
@@ -1393,7 +1307,7 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
                   </div>
                   <div>
                     <h3 className="text-base font-bold text-slate-900">
-                      Select Platform to Send Invoice
+                      Share Invoice
                     </h3>
                     <p className="text-xs text-slate-500">
                       {sharePlatformModal.enrichedDoc.clientName} · Invoice #
@@ -1444,151 +1358,27 @@ export const InvoiceLogView: React.FC<InvoiceLogViewProps> = ({
                 </div>
               )}
 
-              {/* Platform Selection Grid */}
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Choose Platform (Sends PDF File + Summary Text Only)
-                </label>
-
-                {supportsNativeShare && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSendViaPlatform('native')}
-                    className="w-full p-3 rounded-xl border-2 border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-left flex items-center justify-between gap-3 transition-colors"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
-                        <Smartphone className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-slate-900">
-                          All Device Apps (Share Sheet — PDF + Text)
-                        </div>
-                        <div className="text-[11px] text-slate-600">
-                          Opens your device share menu to send the PDF file &amp; text directly
-                        </div>
-                      </div>
+              {/* Device Share Sheet Option */}
+              <button
+                type="button"
+                onClick={() => void handleNativeShareInvoice()}
+                className="w-full p-3 rounded-xl border-2 border-blue-200 bg-blue-50/70 hover:bg-blue-100/80 text-left flex items-center justify-between gap-3 transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                    <Smartphone className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      All Device Apps (Share Sheet — PDF + Text)
                     </div>
-                    <ExternalLink className="w-4 h-4 text-blue-600 shrink-0" />
-                  </button>
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleSendViaPlatform('whatsapp')}
-                    className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100 text-left flex items-center gap-2.5 transition-colors"
-                  >
-                    <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                      <MessageCircle className="w-4 h-4" />
+                    <div className="text-[11px] text-slate-600">
+                      Opens your device share menu to send the PDF file &amp; text directly
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900">
-                        WhatsApp
-                      </div>
-                      <div className="text-[10px] text-emerald-800 truncate">
-                        {cleanNormalized
-                          ? `+${cleanNormalized}`
-                          : 'Pick contact in app'}
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleSendViaPlatform('gmail')}
-                    className="p-3 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100 text-left flex items-center gap-2.5 transition-colors"
-                  >
-                    <div className="w-9 h-9 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
-                      <Mail className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900">
-                        Gmail
-                      </div>
-                      <div className="text-[10px] text-rose-800 truncate">
-                        Opens compose tab
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleSendViaPlatform('email')}
-                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left flex items-center gap-2.5 transition-colors"
-                  >
-                    <div className="w-9 h-9 rounded-lg bg-slate-700 text-white flex items-center justify-center shrink-0">
-                      <Mail className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900">
-                        Email App
-                      </div>
-                      <div className="text-[10px] text-slate-600 truncate">
-                        Default mail client
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleSendViaPlatform('telegram')}
-                    className="p-3 rounded-xl border border-sky-200 bg-sky-50/60 hover:bg-sky-100 text-left flex items-center gap-2.5 transition-colors"
-                  >
-                    <div className="w-9 h-9 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
-                      <Send className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900">
-                        Telegram
-                      </div>
-                      <div className="text-[10px] text-sky-800 truncate">
-                        Opens share tab
-                      </div>
-                    </div>
-                  </button>
+                  </div>
                 </div>
-              </div>
-
-              {/* Optional WhatsApp Number Override */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    WhatsApp Number (Optional — clear to choose contact)
-                  </label>
-                  {sharePlatformModal.phone && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSharePlatformModal((prev) =>
-                          prev ? { ...prev, phone: '' } : null
-                        )
-                      }
-                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="tel"
-                    value={sharePlatformModal.phone}
-                    onChange={(e) =>
-                      setSharePlatformModal((prev) =>
-                        prev ? { ...prev, phone: e.target.value } : null
-                      )
-                    }
-                    placeholder="Saved number or leave blank to pick recipient"
-                    className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 focus:border-emerald-600 focus:outline-none font-mono"
-                  />
-                  {cleanNormalized && (
-                    <span className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-mono font-semibold shrink-0">
-                      +{cleanNormalized}
-                    </span>
-                  )}
-                </div>
-              </div>
+                <ExternalLink className="w-4 h-4 text-blue-600 shrink-0" />
+              </button>
 
               {/* Editable Invoice Summary Text (No Link) */}
               <div>
